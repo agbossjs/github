@@ -305,6 +305,72 @@ describe("what the core says", () => {
 });
 
 describe("binding to the delivery and the tenant", () => {
+  it("takes the newest card above the comment however the listing is ordered, the first of equal ones", async () => {
+    app.pauses.unshift({
+      pauseId: "6".repeat(32),
+      tenantId: "t6",
+      externalRef: "acme/ledger#7:comment:1800",
+    });
+    app.pauses.push({
+      pauseId: "8".repeat(32),
+      tenantId: "t8",
+      externalRef: "acme/ledger#7:comment:1800",
+    });
+    app.pauses.push({
+      pauseId: "9".repeat(32),
+      tenantId: "t9",
+      externalRef: "acme/ledger#7:comment:1100",
+    });
+    await send(commentPayload({ commentId: 1850 }));
+    expect(app.resumes[0]?.request.pauseId).toBe("6".repeat(32));
+  });
+
+  it("answers the pause it named, never another a careless listing returned", async () => {
+    app.isSloppy = true;
+    app.pauses.unshift({ pauseId: OTHER, tenantId: "t9", externalRef: CARD_REF });
+    await send(commentPayload({ body: `/approve ${PAUSE}` }));
+    expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
+    expect(app.resumes[0]?.options).toMatchObject({ tenantId: "t1" });
+    expect((await send(commentPayload({ body: `/approve ${"5".repeat(32)}` }))).status).toBe(404);
+  });
+
+  it("compares the thread as GitHub does, without case", async () => {
+    expect(
+      (await send(commentPayload({ owner: "ACME", repo: "Ledger", body: `/approve ${PAUSE}` })))
+        .status,
+    ).toBe(200);
+  });
+
+  it("leaves out a pause listed without its id, and asks for the listing it needs once", async () => {
+    app.pauses.unshift({
+      pauseId: OTHER,
+      tenantId: "t9",
+      externalRef: "acme/ledger#7:comment:1900",
+      isIdHidden: true,
+    });
+    await send(commentPayload({ commentId: 2000 }));
+    expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
+    expect(app.queries).toStrictEqual([{ allTenants: true, includePauseIds: true, limit: 100 }]);
+  });
+
+  it("reads at most twenty pages of pauses", async () => {
+    app.pageSize = 1;
+    app.pauses.length = 0;
+    const other = (i: number) => ({
+      pauseId: String(i).padStart(32, "7"),
+      tenantId: "t1",
+      externalRef: `acme/other#${String(i + 1)}:comment:5`,
+    });
+    for (let i = 0; i < 19; i += 1) app.pauses.push(other(i));
+    app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
+    expect((await send(commentPayload())).status).toBe(200);
+    expect(app.queries).toHaveLength(20);
+    app.pauses.unshift(other(40));
+    app.queries.length = 0;
+    expect((await send(commentPayload())).status).toBe(202);
+    expect(app.queries).toHaveLength(20);
+  });
+
   it("answers by id only a pause whose recorded card is on this thread and above the comment; one with no card is never answered", async () => {
     app.pauses.push({ pauseId: OTHER, tenantId: "t1" });
     expect(await send(commentPayload({ body: `/approve ${OTHER}` }))).toStrictEqual({

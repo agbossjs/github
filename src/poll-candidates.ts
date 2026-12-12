@@ -27,18 +27,13 @@ export function candidatesOf(
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
   const found: PollCandidate[] = [];
   let positional = card.pauseId;
-  for (const comment of [...comments].sort((a, b) => a.id - b.id)) {
-    if (comment.id <= card.id) continue;
+  const ordered = [...comments].sort((a, b) => a.id - b.id);
+  for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
       positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
-    const answer = answerOf(
-      comment,
-      positional === card.pauseId ? undefined : positional,
-      card.pauseId,
-      rules,
-    );
+    const answer = answerOf(comment, positional, card.pauseId, rules);
     if (answer !== undefined) found.push({ comment, answer });
   }
   return inOfferOrder(found);
@@ -47,13 +42,13 @@ export function candidatesOf(
 /** What `comment` says to the pause `pauseId`, when it is heard and meant for it. */
 function answerOf(
   comment: GitHubComment,
-  elsewhere: string | undefined,
+  positional: string,
   pauseId: string,
   rules: GitHubAnswerRules,
 ): GitHubAnswer | undefined {
   const read = isHeard(comment, rules) ? readComment(comment, rules) : undefined;
   if (read === undefined) return undefined;
-  return (read.pauseId ?? elsewhere ?? pauseId) === pauseId ? read.answer : undefined;
+  return (read.pauseId ?? positional) === pauseId ? read.answer : undefined;
 }
 
 /** Commands, oldest first; then the newest free-text reply, if any. */
@@ -73,6 +68,5 @@ export function offeredOf(
   candidates: readonly PollCandidate[],
   attempt: number,
 ): PollCandidate | undefined {
-  if (candidates.length === 0) return undefined;
   return candidates[(Math.max(attempt, 1) - 1) % candidates.length];
 }

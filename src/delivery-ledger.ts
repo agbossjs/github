@@ -27,7 +27,9 @@ export class DeliveryLedger {
     private readonly clock: Clock,
     private readonly keptFor: number,
     private readonly capacity: number,
-  ) {}
+  ) {
+    if (!(capacity >= 1)) throw new TypeError("a delivery ledger holds at least one id");
+  }
 
   /** Claims `id` for handling. */
   claim(id: string): DeliveryVerdict {
@@ -57,15 +59,12 @@ export class DeliveryLedger {
   }
 
   #makeRoom(): void {
-    while (this.#entries.size >= this.capacity) {
-      const oldest = this.#oldestDone() ?? this.#entries.keys().next().value;
-      if (oldest === undefined) return;
-      this.#entries.delete(oldest);
-    }
+    while (this.#entries.size >= this.capacity) this.#entries.delete(this.#victim());
   }
 
-  #oldestDone(): string | undefined {
+  /** The oldest handled id, else the oldest of all (the ledger is never empty here: its capacity is at least one). */
+  #victim(): string {
     for (const [id, entry] of this.#entries) if (entry.isDone) return id;
-    return undefined;
+    return String(this.#entries.keys().next().value);
   }
 }

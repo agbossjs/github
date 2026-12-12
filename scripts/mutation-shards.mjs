@@ -26,6 +26,7 @@ const SHARDS = {
     ],
     tests: [
       "tests/poll.test.ts",
+      "tests/poll-candidates.test.ts",
       "tests/refs.test.ts",
       "tests/marker.test.ts",
       "tests/webhook.test.ts",

@@ -13,6 +13,8 @@ export interface FakePause {
   readonly pauseId: string;
   readonly tenantId: string;
   readonly externalRef?: string;
+  /** The listing leaves its id out (as for an owner's pause). */
+  readonly isIdHidden?: boolean;
 }
 
 export interface SeenCall {
@@ -29,12 +31,14 @@ export class FakeApp implements GitHubWebhookApp {
   readonly failures: unknown[] = [];
   /** The page size the listing uses (to prove the webhook follows cursors). */
   pageSize = 100;
+  /** The listing ignores the `pauseId` it is asked for (a store that does not filter). */
+  isSloppy = false;
 
   listPauses(query: PausesQuery & WebhookScope = {}): Promise<Page<ListedPause>> {
     this.queries.push(query);
     const scoped = this.pauses.filter(
       (one) =>
-        (query.pauseId === undefined || one.pauseId === query.pauseId) &&
+        (this.isSloppy || query.pauseId === undefined || one.pauseId === query.pauseId) &&
         (query.tenantId === undefined || one.tenantId === query.tenantId),
     );
     const from = Number(query.cursor ?? "0");
@@ -42,6 +46,7 @@ export class FakeApp implements GitHubWebhookApp {
       (one) =>
         ({
           ...one,
+          ...(one.isIdHidden === true ? { pauseId: undefined } : {}),
           respondent: PauseRespondent.Delegate,
           status: PauseStatus.Pending,
         }) as Partial<ListedPause> as ListedPause,

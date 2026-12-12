@@ -13,6 +13,16 @@ describe("the externalRef format", () => {
     expect(issueKeyOf(ISSUE)).toBe("acme/ledger.v2#7");
   });
 
+  it("reads the largest numbers it writes and the smallest issue", () => {
+    expect(parseExternalRef("acme/ledger#1:comment:1")?.issue.number).toBe(1);
+    expect(parseExternalRef("acme/ledger#123456789012:comment:123456789012345")).toMatchObject({
+      commentId: 123456789012345,
+    });
+    expect(parseExternalRef("x acme/ledger#7:comment:1")).toBeUndefined();
+    expect(parseExternalRef("acme/ledger#1234567890123:comment:1")).toBeUndefined();
+    expect(parseExternalRef("acme/ledger#12:comment:1234567890123456")).toBeUndefined();
+  });
+
   it.each([
     undefined,
     "",

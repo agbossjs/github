@@ -22,8 +22,9 @@ export function isValidSignature(
   header: string | undefined,
   body: Uint8Array,
 ): boolean {
-  const given = header === undefined ? null : HEADER.exec(header)?.[1];
-  if (given === undefined || given === null) return false;
+  // a missing header is the text "undefined", which no signature matches
+  const given = HEADER.exec(String(header))?.[1];
+  if (given === undefined) return false;
   const presented = Buffer.from(given, "hex");
   let isValid = false;
   for (const secret of secrets) {

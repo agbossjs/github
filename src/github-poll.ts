@@ -3,7 +3,6 @@ import { actorOf } from "./actor.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { parseExternalRef } from "./external-ref.js";
 import type { GitHubReadPort } from "./github-read-port.js";
-import { pauseIdOfCard } from "./marker.js";
 import { offeredOf, candidatesOf } from "./poll-candidates.js";
 
 /** What `poll` is asked, as far as the poller reads it. */
@@ -26,9 +25,7 @@ export async function pollThread<TTarget>(
   ask: PollRequest,
   rules: GitHubAnswerRules,
 ): Promise<ChannelPollOutcome<TTarget>> {
-  const waiting = ChannelOutcome.awaitReply(
-    ask.externalRef === undefined ? undefined : { externalRef: ask.externalRef },
-  );
+  const waiting = ChannelOutcome.awaitReply({ externalRef: ask.externalRef });
   const ref = parseExternalRef(ask.externalRef);
   if (ref === undefined) return waiting;
   const { comments } = await reader.listComments({
@@ -36,10 +33,8 @@ export async function pollThread<TTarget>(
     since: ask.askedAt,
     signal: ask.signal,
   });
-  const card = comments.find((comment) => comment.id === ref.commentId);
-  if (card === undefined || pauseIdOfCard(card.body) !== ask.pauseId) return waiting;
   const offered = offeredOf(
-    candidatesOf(comments, { id: card.id, pauseId: ask.pauseId }, rules),
+    candidatesOf(comments, { id: ref.commentId, pauseId: ask.pauseId }, rules),
     ask.attempt,
   );
   if (offered === undefined) return waiting;

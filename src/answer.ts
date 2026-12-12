@@ -17,23 +17,21 @@ export interface ReadComment {
   readonly pauseId?: string;
 }
 
-const COMMAND = /^\/(approve|reject)(?:[ \t]+(.*))?$/u;
+/** A command opens the comment (blank lines before it are no matter): `/approve` or `/reject`, then the rest of its line. */
+const COMMAND = /^(?:[ \t]*\n)*\/(approve|reject)(?:[ \t]([^\n]*))?(?:\n|$)/u;
 
-/** The first line that is not blank. */
-const firstLineOf = (body: string): string =>
-  body.split("\n").find((line) => line.trim() !== "") ?? "";
-
-function commandOf(line: string): { command: GitHubCommand; pauseId?: string } | undefined {
-  const found = COMMAND.exec(line.trim());
+function commandOf(
+  body: string,
+): { command: GitHubCommand; pauseId: string | undefined } | undefined {
+  const found = COMMAND.exec(body);
   if (found === null) return undefined;
   const verb = found[1] === "approve" ? "approve" : "reject";
-  const [first = "", ...rest] = (found[2] ?? "").trim().split(/\s+/u);
-  const named = isPauseId(first);
-  const note = (named ? rest : [first, ...rest]).join(" ").trim();
-  return {
-    command: { verb, ...(note === "" ? {} : { note }) },
-    ...(named ? { pauseId: first } : {}),
-  };
+  const words = (found[2] ?? "").split(/\s+/u).filter((word) => word !== "");
+  const [first] = words;
+  // no first word is the text "undefined", which is no pause id
+  const pauseId = isPauseId(String(first)) ? first : undefined;
+  const note = (pauseId === undefined ? words : words.slice(1)).join(" ");
+  return { command: { verb, ...(note === "" ? {} : { note }) }, pauseId };
 }
 
 /**
@@ -46,11 +44,11 @@ export function readComment(
 ): ReadComment | undefined {
   const { body } = comment;
   if (body.length > MAX_COMMENT_LENGTH || body.trim() === "") return undefined;
-  const read = commandOf(firstLineOf(body));
+  const read = commandOf(body);
   if (read !== undefined)
     return {
       answer: { kind: "decision", decision: rules.decide(read.command) },
-      ...(read.pauseId === undefined ? {} : { pauseId: read.pauseId }),
+      pauseId: read.pauseId,
     };
   return rules.acceptReplies ? { answer: { kind: "reply", reply: body.trim() } } : undefined;
 }

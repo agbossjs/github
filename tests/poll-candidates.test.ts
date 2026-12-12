@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
+import type { GitHubComment } from "../src/github-comment.js";
+import { candidatesOf, offeredOf } from "../src/poll-candidates.js";
+import { OTHER, PAUSE } from "./support/asks.js";
+
+const at = "2026-01-05T09:00:00Z";
+const comment = (id: number, login: string, body: string): GitHubComment => ({
+  id,
+  body,
+  login,
+  authorType: "User",
+  association: "MEMBER",
+  createdAt: at,
+  updatedAt: at,
+});
+const card = (id: number, pauseId: string): GitHubComment =>
+  comment(id, "bot", `<!-- agboss-pause:${pauseId} -->\ncard`);
+const ids = (found: readonly { comment: GitHubComment }[]): number[] =>
+  found.map((one) => one.comment.id);
+
+describe("the comments a poll may offer", () => {
+  it("are found whatever order GitHub lists them in", () => {
+    const comments = [
+      comment(14, "bob", "/approve b"),
+      comment(12, "alice", "/approve a"),
+      card(10, PAUSE),
+      comment(13, "carol", "/reject c"),
+    ];
+    expect(
+      ids(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES)),
+    ).toStrictEqual([12, 13, 14]);
+  });
+
+  it("follow the card above them even when listed before it", () => {
+    const comments = [
+      comment(15, "bob", "/approve"),
+      card(12, OTHER),
+      card(10, PAUSE),
+      comment(11, "alice", "/approve"),
+    ];
+    expect(
+      ids(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES)),
+    ).toStrictEqual([11]);
+    expect(
+      ids(candidatesOf(comments, { id: 12, pauseId: OTHER }, DEFAULT_ANSWER_RULES)),
+    ).toStrictEqual([15]);
+  });
+
+  it("are none for a card that is not the pause's, or not there", () => {
+    const comments = [card(10, OTHER), comment(11, "alice", "/approve")];
+    expect(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES)).toStrictEqual(
+      [],
+    );
+    expect(candidatesOf(comments, { id: 99, pauseId: PAUSE }, DEFAULT_ANSWER_RULES)).toStrictEqual(
+      [],
+    );
+  });
+
+  it("are offered in turn, from the first, and none is none", () => {
+    const list = candidatesOf(
+      [card(10, PAUSE), comment(11, "a", "/approve"), comment(12, "b", "/approve")],
+      { id: 10, pauseId: PAUSE },
+      DEFAULT_ANSWER_RULES,
+    );
+    expect([1, 2, 3, 4].map((attempt) => offeredOf(list, attempt)?.comment.id)).toStrictEqual([
+      11, 12, 11, 12,
+    ]);
+    expect(offeredOf([], 1)).toBeUndefined();
+  });
+});

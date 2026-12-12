@@ -1,6 +1,6 @@
 import type { ListedPause, PausesQuery } from "@agboss/core";
-import { parseExternalRef, refPrefixOf } from "./external-ref.js";
-import type { GitHubIssueRef } from "./issue-ref.js";
+import { parseExternalRef } from "./external-ref.js";
+import { issueKeyOf, type GitHubIssueRef } from "./issue-ref.js";
 import type { GitHubWebhookApp, WebhookScope } from "./webhook-app.js";
 
 /** The pause a comment answers: its id, and its tenant. */
@@ -38,17 +38,22 @@ export async function pauseById(
     includePauseIds: true,
   });
   const found = page.items.find((one) => one.pauseId === request.pauseId);
-  if (found === undefined) return undefined;
   // bound to the exact delivery: the pause's recorded card is on this thread and above this comment; none recorded, none answered
-  return cardAbove(found, request.issue, request.commentId) < 0
-    ? undefined
-    : { pauseId: request.pauseId, tenantId: found.tenantId };
+  return found !== undefined && cardAbove(found, request) !== undefined
+    ? { pauseId: request.pauseId, tenantId: found.tenantId }
+    : undefined;
 }
 
-function cardAbove(pause: ListedPause, issue: GitHubIssueRef, commentId: number): number {
+/** The card id a pause recorded, when its card is on the comment's thread (GitHub's names are case-insensitive, so is this) and above it. */
+function cardAbove(
+  pause: ListedPause,
+  request: { issue: GitHubIssueRef; commentId: number },
+): number | undefined {
   const ref = parseExternalRef(pause.externalRef);
-  const isHere = ref !== undefined && refPrefixOf(issue) === refPrefixOf(ref.issue);
-  return isHere && ref.commentId < commentId ? ref.commentId : -1;
+  const isHere =
+    ref !== undefined &&
+    issueKeyOf(ref.issue).toLowerCase() === issueKeyOf(request.issue).toLowerCase();
+  return isHere && ref.commentId < request.commentId ? ref.commentId : undefined;
 }
 
 /** Every open pause of the scope with a recorded card, page by page (bounded). */
@@ -81,14 +86,13 @@ export async function pauseAbove(
   options: LookupOptions,
   request: { issue: GitHubIssueRef; commentId: number },
 ): Promise<FoundPause | undefined> {
-  let best: FoundPause | undefined;
-  let bestCard = -1;
-  for await (const pause of openPauses(app, options, request.issue)) {
-    const card = cardAbove(pause, request.issue, request.commentId);
-    if (card > bestCard && pause.pauseId !== undefined) {
-      best = { pauseId: pause.pauseId, tenantId: pause.tenantId };
-      bestCard = card;
-    }
+  let best: { pause: FoundPause; card: number } | undefined;
+  for await (const listed of openPauses(app, options, request.issue)) {
+    const { pauseId } = listed;
+    const card = cardAbove(listed, request);
+    if (pauseId === undefined || card === undefined) continue;
+    if (best === undefined || card > best.card)
+      best = { pause: { pauseId, tenantId: listed.tenantId }, card };
   }
-  return best;
+  return best?.pause;
 }

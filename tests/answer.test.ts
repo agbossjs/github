@@ -52,6 +52,23 @@ describe("reading a comment", () => {
     });
   });
 
+  it("is no command when text comes before the verb on its line, or it is indented", () => {
+    expect(read("please /approve")?.answer.kind).toBe("reply");
+    expect(read("  /approve")?.answer.kind).toBe("reply");
+    expect(read("x\n\n/approve")?.answer.kind).toBe("reply");
+  });
+
+  it("reads a command after blank lines and with Windows line ends", () => {
+    expect(read("\r\n /approve ok\r\nmore")?.answer.kind).toBe("reply");
+    expect(read(" \n\t\n/reject  no\r\nmore")?.answer).toStrictEqual({
+      kind: "decision",
+      decision: { approved: false, reason: "no" },
+    });
+    expect(read(`/approve\t${ID}\tgo`)).toMatchObject({ pauseId: ID });
+    expect(read(`/approve ${ID}`)?.pauseId).toBe(ID);
+    expect(read(`/approve go ${ID}`)?.pauseId).toBeUndefined();
+  });
+
   it.each(["/approved", "/approveX", "/rejecting", "approve", " /nope", "/approve-all"])(
     "reads %j as free text, not a command",
     (body) => {

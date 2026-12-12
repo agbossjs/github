@@ -23,7 +23,7 @@ export function pauseIdOfCard(body: string): string | undefined {
 
 /** The delivery ids a card remembers, oldest first. */
 export const deliveriesOf = (body: string): readonly string[] =>
-  [...body.matchAll(DELIVERY)].flatMap((found) => (found[1] === undefined ? [] : [found[1]]));
+  [...body.matchAll(DELIVERY)].map((found) => String(found[1]));
 
 /** Whether a card has already applied the notice of `deliveryId`. */
 export const hasDelivery = (body: string, deliveryId: string): boolean =>
@@ -46,8 +46,8 @@ export function withRegion(body: string, name: string, text: string): string {
   const open = `<!-- agboss-${name} -->`;
   const close = `<!-- /agboss-${name} -->`;
   const start = body.indexOf(open);
-  const end = body.indexOf(close);
-  if (start < 0 || end < start) return body;
+  const end = body.indexOf(close, start);
+  if (Math.min(start, end) < 0) return body;
   return `${body.slice(0, start + open.length)}${text}${body.slice(end)}`;
 }
 

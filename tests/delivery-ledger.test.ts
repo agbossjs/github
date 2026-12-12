@@ -6,6 +6,12 @@ import { DeliveryLedger, DeliveryVerdict } from "../src/delivery-ledger.js";
 const AGE = minutes(10);
 
 describe("the delivery ledger", () => {
+  it("holds at least one id", () => {
+    expect(() => new DeliveryLedger(new VirtualClock(), AGE, 0)).toThrow("at least one id");
+    expect(() => new DeliveryLedger(new VirtualClock(), AGE, 1)).not.toThrow();
+    expect(() => new DeliveryLedger(new VirtualClock(), AGE, Number.NaN)).toThrow(TypeError);
+  });
+
   it("lets an id in once, and refuses it while it is handled and after", () => {
     const ledger = new DeliveryLedger(new VirtualClock(), AGE, 10);
     expect(ledger.claim("a")).toBe(DeliveryVerdict.Fresh);

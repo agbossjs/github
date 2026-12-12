@@ -63,6 +63,15 @@ describe("card markers", () => {
     expect(withRegion(card, "status", "closed")).toBe(
       `a ${regionOf("status", "closed")} b ${regionOf("state", "x")}`,
     );
+    expect(withRegion("<!-- agboss-x -->a<!-- /agboss-x -->", "x", "b")).toBe(
+      "<!-- agboss-x -->b<!-- /agboss-x -->",
+    );
+    expect(withRegion("<!-- agboss-x --><!-- /agboss-x -->", "x", "b")).toBe(
+      "<!-- agboss-x -->b<!-- /agboss-x -->",
+    );
+    expect(withRegion(`${"x".repeat(60)}<!-- /agboss-x -->`, "x", "b")).toBe(
+      `${"x".repeat(60)}<!-- /agboss-x -->`,
+    );
     expect(withRegion("no regions", "status", "x")).toBe("no regions");
     expect(withRegion("<!-- /agboss-status --><!-- agboss-status -->", "status", "x")).toBe(
       "<!-- /agboss-status --><!-- agboss-status -->",
