@@ -1,0 +1,283 @@
+import { ChannelOutcomeKind } from "@agboss/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { GitHubChannel, type GitHubAnswerRules } from "../src/index.js";
+import { OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
+import { clientOver } from "./support/client.js";
+import { FakeGitHub } from "./support/fake-github.js";
+import { RefundChannel, THREAD, type RefundTask } from "./support/target.js";
+
+let fake: FakeGitHub;
+let channel: RefundChannel;
+
+beforeEach(async () => {
+  fake = await new FakeGitHub().start();
+  const client = await clientOver(fake);
+  channel = new RefundChannel(client, client);
+});
+afterEach(async () => {
+  await fake.stop();
+});
+
+async function posted(pauseId = PAUSE): Promise<string> {
+  const sent = await channel.send(sendAsk({ pauseId }));
+  return (sent as { externalRef: string }).externalRef;
+}
+
+const say = (
+  login: string,
+  body: string,
+  over: { association?: string; type?: string; isEdited?: boolean } = {},
+) => fake.add(THREAD, { login, body, ...over });
+
+const alice = { id: "alice" };
+
+describe("poll", () => {
+  it("waits, keeping the externalRef, while nobody has answered", async () => {
+    const externalRef = await posted();
+    expect(await channel.poll(pollAsk({ externalRef }))).toStrictEqual({
+      kind: ChannelOutcomeKind.AwaitReply,
+      externalRef,
+    });
+  });
+
+  it("decides with the commenter as the verified actor: the login and the repository's owner", async () => {
+    const externalRef = await posted();
+    say("alice", "/approve looks good");
+    expect(await channel.poll(pollAsk({ externalRef }))).toStrictEqual({
+      kind: ChannelOutcomeKind.Decided,
+      decision: { approved: true, reason: "looks good" },
+      actor: alice,
+    });
+  });
+
+  it("reads /reject, and a free-text reply as the person's words for the pause's interpreter", async () => {
+    const externalRef = await posted();
+    say("alice", "/reject");
+    expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
+      kind: ChannelOutcomeKind.Decided,
+      decision: { approved: false },
+    });
+    const other = await posted(OTHER);
+    say("bob", "ok, but only half of it");
+    expect(await channel.poll(pollAsk({ externalRef: other, pauseId: OTHER }))).toStrictEqual({
+      kind: ChannelOutcomeKind.Replied,
+      reply: "ok, but only half of it",
+      actor: { id: "bob" },
+    });
+  });
+
+  it("never writes: its port is the reading one", async () => {
+    const externalRef = await posted();
+    say("alice", "/approve");
+    const before = fake.requests.length;
+    await channel.poll(pollAsk({ externalRef }));
+    expect(fake.requests.slice(before).map((one) => one.method)).toStrictEqual(["GET"]);
+  });
+
+  it("reads the thread since the pause was asked", async () => {
+    const externalRef = await posted();
+    await channel.poll(pollAsk({ externalRef }));
+    expect(fake.requests.at(-1)?.path).toContain("since=2026-01-05T09:00:00.000Z");
+  });
+});
+
+describe("what a poll does not hear", () => {
+  it("a comment written before the card, an edited one, a stranger's, a bot's, and the card's own author", async () => {
+    say("alice", "/reject before the card");
+    const externalRef = await posted();
+    say("alice", "/reject edited later", { isEdited: true });
+    say("mallory", "/approve", { association: "NONE" });
+    say("mallory", "/approve", { association: "CONTRIBUTOR" });
+    say("dependabot", "/approve", { type: "Bot" });
+    say("agboss-bot", "/approve", { association: "OWNER" });
+    expect(await channel.poll(pollAsk({ externalRef }))).toStrictEqual({
+      kind: ChannelOutcomeKind.AwaitReply,
+      externalRef,
+    });
+  });
+
+  it("a comment too long, or blank", async () => {
+    const externalRef = await posted();
+    say("alice", "x".repeat(9000));
+    say("alice", "   ");
+    expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+  });
+
+  it("a reference it cannot read, a card that is gone, a card of another pause", async () => {
+    await posted();
+    say("alice", "/approve");
+    const before = fake.requests.length;
+    for (const externalRef of ["PROJ-1", "acme/ledger#7:comment:", "other#1:comment:1"])
+      expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
+        kind: ChannelOutcomeKind.AwaitReply,
+      });
+    expect(fake.requests.length).toBe(before);
+    expect(
+      await channel.poll(pollAsk({ externalRef: "acme/ledger#7:comment:999999" })),
+    ).toMatchObject({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+    const card = fake.comments("acme", "ledger", 7)[0];
+    expect(
+      await channel.poll(
+        pollAsk({ pauseId: OTHER, externalRef: `acme/ledger#7:comment:${String(card?.id)}` }),
+      ),
+    ).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+  });
+
+  it("a pause with no reference yet", async () => {
+    expect(
+      await channel.poll({ ...pollAsk({ externalRef: "x" }), externalRef: undefined }),
+    ).toStrictEqual({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+  });
+});
+
+describe("which comment is offered", () => {
+  it("turns through the candidates by the poll's number, so a refused one never hides the answer", async () => {
+    const externalRef = await posted();
+    say("mallory", "/approve");
+    say("alice", "/reject");
+    say("bob", "/approve");
+    const who = async (attempt: number): Promise<string | undefined> =>
+      ((await channel.poll(pollAsk({ externalRef, attempt }))) as { actor?: { id: string } }).actor
+        ?.id;
+    expect(await Promise.all([1, 2, 3, 4, 5, 0].map(who))).toStrictEqual([
+      "mallory",
+      "alice",
+      "bob",
+      "mallory",
+      "alice",
+      "mallory",
+    ]);
+  });
+
+  it("offers the commands first and, last, only the newest free-text reply", async () => {
+    const externalRef = await posted();
+    say("alice", "first thoughts");
+    say("alice", "/approve");
+    say("bob", "second thoughts");
+    const reply = async (attempt: number): Promise<unknown> =>
+      await channel.poll(pollAsk({ externalRef, attempt }));
+    expect(await reply(1)).toMatchObject({ kind: ChannelOutcomeKind.Decided });
+    expect(await reply(2)).toMatchObject({
+      kind: ChannelOutcomeKind.Replied,
+      reply: "second thoughts",
+    });
+    expect(await reply(3)).toMatchObject({ kind: ChannelOutcomeKind.Decided });
+  });
+
+  it("gives a comment to the pause of the card above it, and a command naming a pause to that pause", async () => {
+    const first = await posted();
+    say("alice", "/reject for the first");
+    const second = await posted(OTHER);
+    say("bob", "/approve for the second");
+    say("alice", `/reject ${PAUSE} for the first, after the second card`);
+    say("bob", `/approve ${"1".repeat(32)} nobody's`);
+    const decisionOf = async (externalRef: string, pauseId: string, attempt: number) =>
+      (await channel.poll(pollAsk({ externalRef, pauseId, attempt }))) as {
+        decision?: { reason?: string };
+      };
+    expect((await decisionOf(first, PAUSE, 1)).decision?.reason).toBe("for the first");
+    expect((await decisionOf(first, PAUSE, 2)).decision?.reason).toBe(
+      "for the first, after the second card",
+    );
+    expect((await decisionOf(first, PAUSE, 3)).decision?.reason).toBe("for the first");
+    expect((await decisionOf(second, OTHER, 1)).decision?.reason).toBe("for the second");
+    expect((await decisionOf(second, OTHER, 2)).decision?.reason).toBe("for the second");
+  });
+
+  it("is not moved to another pause by a marker a stranger pasted", async () => {
+    const externalRef = await posted();
+    say("mallory", `<!-- agboss-pause:${OTHER} -->\nspoof`, { association: "NONE" });
+    say("alice", "/approve after the spoof");
+    expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
+      kind: ChannelOutcomeKind.Decided,
+      decision: { reason: "after the spoof" },
+    });
+  });
+});
+
+describe("cursor and ETag", () => {
+  it("asks conditionally and still offers a candidate the core refused before", async () => {
+    const externalRef = await posted();
+    say("mallory", "/approve");
+    const first = await channel.poll(pollAsk({ externalRef }));
+    const again = await channel.poll(pollAsk({ externalRef }));
+    expect(again).toStrictEqual(first);
+    const reads = fake.requests.filter(
+      (one) => one.method === "GET" && one.path.includes("since="),
+    );
+    expect(reads.map((one) => one.status)).toStrictEqual([200, 304]);
+  });
+
+  it("an unchanged thread costs a 304 and keeps the externalRef", async () => {
+    const externalRef = await posted();
+    await channel.poll(pollAsk({ externalRef }));
+    const before = fake.requests.length;
+    const outcome = await channel.poll(pollAsk({ externalRef }));
+    const polled = fake.requests.slice(before);
+    expect(polled.map((one) => one.status)).toStrictEqual([304]);
+    expect(polled[0]?.ifNoneMatch).toMatch(/^W\//u);
+    expect(outcome).toStrictEqual({ kind: ChannelOutcomeKind.AwaitReply, externalRef });
+  });
+
+  it("resumes after a restart: a new instance with an empty cache reads the same thread and offers the same answer", async () => {
+    const externalRef = await posted();
+    say("alice", "/approve");
+    const before = await channel.poll(pollAsk({ externalRef }));
+    const client = await clientOver(fake);
+    const restarted = new RefundChannel(client, client);
+    const after = await restarted.poll(pollAsk({ externalRef }));
+    expect(after).toStrictEqual(before);
+    expect(fake.requests.at(-1)?.status).toBe(200);
+    expect(fake.requests.at(-1)?.ifNoneMatch).toBeUndefined();
+  });
+});
+
+describe("two pollers on one pause", () => {
+  it("offer the same answer from the same person, so whichever the core's claim lets in, the pause is answered once", async () => {
+    const externalRef = await posted();
+    say("alice", "/approve go");
+    const clientA = await clientOver(fake);
+    const clientB = await clientOver(fake);
+    const pollers = [new RefundChannel(clientA, clientA), new RefundChannel(clientB, clientB)];
+    const offered = await Promise.all(pollers.map((one) => one.poll(pollAsk({ externalRef }))));
+    expect(offered[0]).toStrictEqual(offered[1]);
+    // the core records an answer by compare-and-set on the pause's claim: modelled here by a single winner
+    let recorded: unknown;
+    for (const one of offered) recorded ??= one;
+    expect(recorded).toMatchObject({ kind: ChannelOutcomeKind.Decided, actor: alice });
+  });
+});
+
+describe("a channel's own rules", () => {
+  class StrictChannel extends RefundChannel {
+    protected override answerRules(): GitHubAnswerRules {
+      return {
+        decide: (command) => ({ approved: command.verb === "approve", reason: "by the rules" }),
+        answerers: ["CONTRIBUTOR"],
+        acceptReplies: false,
+      };
+    }
+  }
+
+  it("map the command, name who is heard and turn free text off", async () => {
+    const client = await clientOver(fake);
+    const strict: GitHubChannel<RefundTask> = new StrictChannel(client, client);
+    const sent = (await strict.send(sendAsk())) as { externalRef: string };
+    say("alice", "/approve", { association: "MEMBER" });
+    say("carol", "just words", { association: "CONTRIBUTOR" });
+    expect(await strict.poll(pollAsk({ externalRef: sent.externalRef }))).toMatchObject({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+    say("carol", "/approve", { association: "CONTRIBUTOR" });
+    expect(await strict.poll(pollAsk({ externalRef: sent.externalRef }))).toMatchObject({
+      decision: { approved: true, reason: "by the rules" },
+      actor: { id: "carol" },
+    });
+  });
+});
