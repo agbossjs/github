@@ -1,0 +1,72 @@
+import type { GitHubAnswer } from "./answer.js";
+import { readComment } from "./answer.js";
+import type { GitHubAnswerRules } from "./answer-rules.js";
+import { isHeard } from "./eligibility.js";
+import type { GitHubComment } from "./github-comment.js";
+import { pauseIdOfCard } from "./marker.js";
+
+/** A comment a poll may offer as the pause's answer. */
+export interface PollCandidate {
+  readonly comment: GitHubComment;
+  readonly answer: GitHubAnswer;
+}
+
+/**
+ * The comments after a pause's card that answer it, in the order they are offered. A comment belongs to the pause
+ * of the nearest card above it written by the card's own author (another card of ours starts the next pause's
+ * thread), unless a command names its pause (`/approve <id>`). Whoever else wrote is read only if the rules hear
+ * them. Commands come first, oldest first; a free-text reply, if any, only as the newest of them — so a long
+ * conversation costs the interpreter one reading per poll, not one per comment.
+ */
+export function candidatesOf(
+  comments: readonly GitHubComment[],
+  card: { readonly id: number; readonly pauseId: string },
+  rules: GitHubAnswerRules,
+): readonly PollCandidate[] {
+  const own = comments.find((comment) => comment.id === card.id);
+  if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
+  const found: PollCandidate[] = [];
+  let positional = card.pauseId;
+  const ordered = [...comments].sort((a, b) => a.id - b.id);
+  for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
+    if (comment.login === own.login) {
+      positional = pauseIdOfCard(comment.body) ?? positional;
+      continue;
+    }
+    const answer = answerOf(comment, positional, card.pauseId, rules);
+    if (answer !== undefined) found.push({ comment, answer });
+  }
+  return inOfferOrder(found);
+}
+
+/** What `comment` says to the pause `pauseId`, when it is heard and meant for it. */
+function answerOf(
+  comment: GitHubComment,
+  positional: string,
+  pauseId: string,
+  rules: GitHubAnswerRules,
+): GitHubAnswer | undefined {
+  const read = isHeard(comment, rules) ? readComment(comment, rules) : undefined;
+  if (read === undefined) return undefined;
+  return (read.pauseId ?? positional) === pauseId ? read.answer : undefined;
+}
+
+/** Commands, oldest first; then the newest free-text reply, if any. */
+function inOfferOrder(found: readonly PollCandidate[]): readonly PollCandidate[] {
+  const decisions = found.filter((one) => one.answer.kind === "decision");
+  const reply = found.filter((one) => one.answer.kind === "reply").at(-1);
+  return reply === undefined ? decisions : [...decisions, reply];
+}
+
+/**
+ * The one candidate this poll offers: the list in turn, by the poll's number. A comment the core refuses (a person who
+ * may not answer) stays in the list, so it must not be the only thing ever offered — the next poll offers the next
+ * comment, and a refused one can delay the answer, never hide it. Deterministic from stored state, so any instance
+ * that claims the poll picks the same.
+ */
+export function offeredOf(
+  candidates: readonly PollCandidate[],
+  attempt: number,
+): PollCandidate | undefined {
+  return candidates[(Math.max(attempt, 1) - 1) % candidates.length];
+}

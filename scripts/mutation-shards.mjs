@@ -1,0 +1,45 @@
+/**
+ * The shards of the mutation run (agbossjs/agboss#1213): the files a payment-grade guarantee rests on, with the
+ * tests that must kill every mutant in them. `MUTATION_SHARD=<name> npm run test:mutation`.
+ */
+const SHARDS = {
+  // the webhook's signature check, its replay ledger and the rules every delivery passes
+  signature: {
+    timeoutMS: 60_000,
+    mutate: ["src/signature.ts", "src/delivery-ledger.ts", "src/eligibility.ts", "src/answer.ts"],
+    tests: [
+      "tests/signature.test.ts",
+      "tests/delivery-ledger.test.ts",
+      "tests/answer.test.ts",
+      "tests/webhook.test.ts",
+    ],
+  },
+  // which pause a comment answers, and the poll's cursor, rotation and idempotence
+  cursor: {
+    timeoutMS: 60_000,
+    mutate: [
+      "src/poll-candidates.ts",
+      "src/github-poll.ts",
+      "src/external-ref.ts",
+      "src/pause-lookup.ts",
+      "src/marker.ts",
+    ],
+    tests: [
+      "tests/poll.test.ts",
+      "tests/poll-candidates.test.ts",
+      "tests/refs.test.ts",
+      "tests/marker.test.ts",
+      "tests/webhook.test.ts",
+      "tests/channel.test.ts",
+    ],
+  },
+};
+
+/** The shard `MUTATION_SHARD` names (default `signature`); a name of none fails. */
+export function chosenShard() {
+  const name = process.env.MUTATION_SHARD ?? "signature";
+  const shard = SHARDS[name];
+  if (shard === undefined)
+    throw new Error(`MUTATION_SHARD: "${name}" is none of ${Object.keys(SHARDS).join(", ")}`);
+  return { name, ...shard };
+}
