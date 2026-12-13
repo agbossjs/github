@@ -27,6 +27,7 @@ export const pollAsk = (
 
 interface ClosedNotice {
   pauseId: string;
+  externalRef?: string;
   deliveryId: string;
   input: never;
   reason: PauseClosedReason;
@@ -34,19 +35,25 @@ interface ClosedNotice {
   actor: { id: string };
 }
 
-/** The fields every notice carries. */
+/** The fields every notice carries: the card's `externalRef` (what `send` returned) when the pause has one. */
 export const notice = (
   deliveryId: string,
+  externalRef?: string,
   pauseId = PAUSE,
-): { pauseId: string; deliveryId: string; input: never } => ({
+): { pauseId: string; deliveryId: string; input: never; externalRef?: string } => ({
   pauseId,
   deliveryId,
+  ...(externalRef === undefined ? {} : { externalRef }),
   // the project's generated flow types give a target its input type; here none were generated
   input: INPUT as never,
 });
 
-export const closedNotice = (deliveryId: string, pauseId = PAUSE): ClosedNotice => ({
-  ...notice(deliveryId, pauseId),
+export const closedNotice = (
+  deliveryId: string,
+  externalRef?: string,
+  pauseId = PAUSE,
+): ClosedNotice => ({
+  ...notice(deliveryId, externalRef, pauseId),
   reason: PauseClosedReason.Answered,
   closedAt: new Date("2026-01-05T09:30:00.000Z"),
   actor: { id: "alice" },

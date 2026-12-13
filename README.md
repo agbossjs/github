@@ -15,7 +15,7 @@ the REST client is `fetch`, the App's JWT is `node:crypto`. `@agboss/core` `0.1.
   target: RefundTask,
   ttl: days(1),
   pollInterval: seconds(30), // NAT-free mode; at least seconds(5)
-  deps: [GitHubWritePort, GitHubReadPort],
+  deps: [GitHubWritePort, GitHubReadPort, Logger, Clock], // both optional: a notice with no card says so there
 })
 export class RefundChannel extends GitHubChannel<RefundTask> {
   protected override issueOf(ask: GitHubAsk<RefundTask>): GitHubIssueRef {
@@ -52,6 +52,14 @@ class Settings implements GitHubSettings {
 Either way the channel only says who the person is (`{ id: login }`, from the payload's `sender`): whether they may answer
 is the target's `permitAnswer`. A command also needs a commenter the rules hear (`author_association` OWNER, MEMBER or
 COLLABORATOR by default; never a bot, never an edited comment).
+
+## Keeping the card true
+
+`issueOf` says where `send` posts the card. Every later notice (closed, timeout changed, expiring, reassigned, answer not
+taken, join failed) edits the card by the pause's `externalRef` alone (`owner/repo#issue:comment:id`, the notice's
+`event.externalRef`), so any instance does it and a restart loses nothing. The comment must open with the pause's own
+marker, or nothing is written. A pause with no `externalRef` has no card: its notice does nothing (and says so to the
+`Logger` (with a `Clock`), when given). A notice is applied once per `deliveryId`.
 
 ## Which pause a comment answers
 

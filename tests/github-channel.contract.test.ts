@@ -3,7 +3,11 @@ import {
   channelTransportContract,
   type ChannelTransportHarness,
 } from "@agboss/core/testing/contracts";
-import { TransportUser, type TransportAnswer } from "@agboss/core/testing/contracts";
+import {
+  TransportDelivery,
+  TransportUser,
+  type TransportAnswer,
+} from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
 import { GitHubChannel, GitHubWebhook, type GitHubIssueRef } from "../src/index.js";
 import { pauseIdOfCard } from "../src/marker.js";
@@ -20,11 +24,17 @@ class ContractChannel extends GitHubChannel<RefundTask> {
   }
 }
 
+/** Another thread of the same repository: where an answer is not on the pause's card. */
+const ELSEWHERE = { ...THREAD, number: 8 };
+
 const REPLACED = "fedcba9876543210fedcba9876543210";
 const LOGINS = {
   [TransportUser.Authorized]: "alice",
   [TransportUser.Unauthorized]: "mallory",
 } as const;
+
+const isOffCard = (answer: TransportAnswer): boolean =>
+  answer.delivery === TransportDelivery.OffCard;
 
 const commentOf = (answer: TransportAnswer): string =>
   `${answer.approve ? "/approve" : "/reject"} ${answer.pauseId}`;
@@ -35,18 +45,7 @@ channelTransportContract({
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
     const channel = new ContractChannel(client, client);
-    // the application records, as the core does, where the pause's card is
-    const recorded = {
-      resume: (...args: Parameters<typeof app.resume>) => app.resume(...args),
-      listPauses: async (query?: Parameters<typeof app.listPauses>[0]) => {
-        const page = await app.listPauses(query);
-        return {
-          ...page,
-          items: page.items.map((one) => ({ ...one, externalRef: sent.externalRef })),
-        };
-      },
-    };
-    const webhook = new GitHubWebhook(recorded, { secrets: [SECRET], clock });
+    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock });
     const cardsOf = (pauseId: string) =>
       fake.comments("acme", "ledger", 7).filter((one) => pauseIdOfCard(one.body) === pauseId);
     // the pause's card is on its thread, as `send` left it; so is the one a later send will replace
@@ -55,13 +54,24 @@ channelTransportContract({
     };
     await channel.send(sendAsk({ pauseId: REPLACED }));
     return {
-      channel: channel,
+      channel,
+      externalRef: sent.externalRef,
+      anotherPod: () => new ContractChannel(client, client),
       actorOf: (user) => ({ id: LOGINS[user] }),
       webhookRequest: (answer) =>
-        signed(commentPayload({ login: LOGINS[answer.user], body: commentOf(answer) })),
+        signed(
+          commentPayload({
+            login: LOGINS[answer.user],
+            body: commentOf(answer),
+            issue: isOffCard(answer) ? ELSEWHERE.number : THREAD.number,
+          }),
+        ),
       handle: async (request) => (await webhook.handle(request)).status,
       natFree: async (answer) => {
-        fake.add(THREAD, { login: LOGINS[answer.user], body: commentOf(answer) });
+        fake.add(isOffCard(answer) ? ELSEWHERE : THREAD, {
+          login: LOGINS[answer.user],
+          body: commentOf(answer),
+        });
         return await channel.poll(
           pollAsk({ pauseId: answer.pauseId, externalRef: sent.externalRef }),
         );

@@ -1,24 +1,23 @@
-import { PauseError } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { githubWebhookListener, type GitHubWebhookListener } from "../src/index.js";
 import { pauseIdOfCard } from "../src/marker.js";
 import { closedNotice, PAUSE, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
-import { FakeApp } from "./support/fake-app.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { post, serve } from "./support/http.js";
 import { RefundChannel } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 
 let fake: FakeGitHub;
-let app: FakeApp;
+let app: FakeTransportApp;
 let listener: GitHubWebhookListener;
 let server: Awaited<ReturnType<typeof serve>>;
 
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
-  app = new FakeApp();
+  app = new FakeTransportApp();
   listener = githubWebhookListener(app, { secret: SECRET, clock: new VirtualClock() });
   server = await serve(listener.handler);
 });
@@ -32,26 +31,27 @@ describe("GitHub channel security", () => {
     const client = await clientOver(fake);
     const channel = new RefundChannel(client, client);
     const { externalRef } = (await channel.send(sendAsk())) as { externalRef: string };
-    app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef });
+    app.recordExternalRef(externalRef);
+    app.refuse("mallory");
 
     // a tampered signature never reaches the application
     const forged = signed(commentPayload({ body: "/approve" }), { secret: "guess" });
     expect((await post(server.url, forged)).status).toBe(401);
     expect(app.queries).toStrictEqual([]);
-    expect(app.resumes).toStrictEqual([]);
+    expect(app.seen).toStrictEqual([]);
 
     // an unauthorized commenter: refused by the target's permitAnswer through the core, the pause stays open
-    app.failures.push(new PauseError.PermissionDenied({ message: "mallory may not answer" }));
     const refused = await post(
       server.url,
       signed(commentPayload({ login: "mallory", body: "/approve" })),
     );
     expect(refused.status).toBe(403);
-    expect(app.resumes).toHaveLength(1);
+    expect(app.recorded).toStrictEqual([]);
+    expect(app.seen).toHaveLength(1);
 
     // closed twice with one deliveryId: one edit of the card
-    await channel.onPauseClosed(closedNotice("delivery-1"));
-    await channel.onPauseClosed(closedNotice("delivery-1"));
+    await channel.onPauseClosed(closedNotice("delivery-1", externalRef));
+    await channel.onPauseClosed(closedNotice("delivery-1", externalRef));
     const card = fake
       .comments("acme", "ledger", 7)
       .find((one) => pauseIdOfCard(one.body) === PAUSE);
