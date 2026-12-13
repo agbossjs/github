@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { VirtualClock } from "@agboss/core/testing";
+import { VirtualClock, testSecret } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GitHubApiError, GitHubClient, type GitHubSettings } from "../src/index.js";
 import { clientOver, ioTurns, TOKEN } from "./support/client.js";
@@ -194,7 +194,7 @@ describe("errors", () => {
 
 describe("the API's origin", () => {
   const settings = (apiUrl: string | undefined): GitHubSettings => ({
-    auth: { kind: "token", token: { reveal: () => TOKEN } },
+    auth: { kind: "token", token: testSecret(TOKEN) },
     ...(apiUrl === undefined ? {} : { apiUrl }),
   });
 
@@ -226,7 +226,7 @@ describe("a GitHub App", () => {
   const app = (clock: VirtualClock): GitHubClient =>
     new GitHubClient(
       {
-        auth: { kind: "app", appId: "42", installationId: "9", privateKey: { reveal: () => pem } },
+        auth: { kind: "app", appId: "42", installationId: "9", privateKey: testSecret(pem) },
         apiUrl: fake.url,
       },
       clock,

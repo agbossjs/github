@@ -1,4 +1,5 @@
-import { ChannelOutcomeKind, PauseClosedReason } from "@agboss/core";
+import { ChannelOutcomeKind, LogLevel, PauseClosedReason, type LogEntry } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deliveriesOf, pauseIdOfCard } from "../src/marker.js";
 import { closedNotice, notice, OTHER, PAUSE, sendAsk } from "./support/asks.js";
@@ -70,13 +71,15 @@ describe("send", () => {
 });
 
 describe("the notices", () => {
+  let ref: string;
+
   beforeEach(async () => {
-    await channel.send(sendAsk());
+    ref = ((await channel.send(sendAsk())) as { externalRef: string }).externalRef;
   });
 
   it("close the card once per deliveryId: the instructions come off, the answerer is named", async () => {
-    await channel.onPauseClosed(closedNotice("d1"));
-    await channel.onPauseClosed(closedNotice("d1"));
+    await channel.onPauseClosed(closedNotice("d1", ref));
+    await channel.onPauseClosed(closedNotice("d1", ref));
     const body = card()?.body ?? "";
     expect(fake.edits.get(card()?.id ?? 0)).toBe(1);
     expect(body).toContain("Closed (answered) by `alice`.");
@@ -86,13 +89,19 @@ describe("the notices", () => {
 
   it("apply each distinct delivery, in order", async () => {
     await channel.onPauseTimeoutChanged({
-      ...notice("t1"),
+      ...notice("t1", ref),
       expiresAt: new Date("2026-01-06T09:00:00Z"),
     });
-    await channel.onPauseExpiring({ ...notice("e1"), expiresAt: new Date("2026-01-06T09:00:00Z") });
-    await channel.onPauseExpiring({ ...notice("e1"), expiresAt: new Date("2026-01-06T09:00:00Z") });
+    await channel.onPauseExpiring({
+      ...notice("e1", ref),
+      expiresAt: new Date("2026-01-06T09:00:00Z"),
+    });
+    await channel.onPauseExpiring({
+      ...notice("e1", ref),
+      expiresAt: new Date("2026-01-06T09:00:00Z"),
+    });
     await channel.onPauseReassigned({
-      ...notice("r1"),
+      ...notice("r1", ref),
       previousTarget: "a",
       previousChannel: "b",
       channel: "b",
@@ -104,13 +113,13 @@ describe("the notices", () => {
   });
 
   it("do not reopen a closed card, and still remember the delivery", async () => {
-    await channel.onPauseClosed(closedNotice("d1"));
+    await channel.onPauseClosed(closedNotice("d1", ref));
     await channel.onPauseExpiring({
-      ...notice("late"),
+      ...notice("late", ref),
       expiresAt: new Date("2026-01-06T09:00:00Z"),
     });
     await channel.onPauseExpiring({
-      ...notice("late"),
+      ...notice("late", ref),
       expiresAt: new Date("2026-01-06T09:00:00Z"),
     });
     expect(card()?.body).toContain("Closed (answered)");
@@ -120,14 +129,14 @@ describe("the notices", () => {
 
   it("close the card for an answer not taken and a failed join", async () => {
     await channel.onPauseAnswerNotTaken({
-      ...notice("n1"),
+      ...notice("n1", ref),
       reason: PauseClosedReason.Cancelled,
       at: new Date("2026-01-05T09:30:00Z"),
       answer: { approved: true } as never,
     });
     expect(card()?.body).toContain("the run ended first (cancelled)");
     await channel.onPauseJoinFailed({
-      ...notice("j1"),
+      ...notice("j1", ref),
       launch: "x:y:1",
       errorCode: "step.pause-expired",
       at: new Date("2026-01-05T09:31:00Z"),
@@ -136,7 +145,51 @@ describe("the notices", () => {
   });
 
   it("write nothing for a pause that has no card", async () => {
-    await channel.onPauseClosed(closedNotice("d1", OTHER));
+    await channel.onPauseClosed(closedNotice("d1", ref, OTHER));
+    expect(fake.edits.size).toBe(0);
+  });
+
+  it("edit the card from another instance that sent nothing, by the externalRef alone", async () => {
+    const client = await clientOver(fake);
+    await new RefundChannel(client, client).onPauseClosed(closedNotice("d1", ref));
+    expect(fake.edits.get(card()?.id ?? 0)).toBe(1);
+    expect(card()?.body).toContain("Closed (answered)");
+  });
+
+  it("edit nothing, and say so without the body, when the pause has no externalRef", async () => {
+    const entries: LogEntry[] = [];
+    const client = await clientOver(fake);
+    const clock = new VirtualClock();
+    const logged = new RefundChannel(
+      client,
+      client,
+      { write: (entry) => entries.push(entry) },
+      clock,
+    );
+    await logged.onPauseClosed(closedNotice("d1"));
+    await channel.onPauseClosed(closedNotice("d2", "not a reference"));
+    expect(fake.edits.size).toBe(0);
+    expect(fake.requests.filter((one) => one.method !== "GET")).toHaveLength(1);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.time).toStrictEqual(clock.now());
+    // a logger with no clock stays silent: an entry needs a time
+    await new RefundChannel(client, client, {
+      write: (entry) => entries.push(entry),
+    }).onPauseClosed(closedNotice("d3"));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ level: LogLevel.Info, code: "github.notice-without-card" });
+    expect(entries[0]?.message).toBe(
+      `pause ${PAUSE}: its notice names no GitHub card, nothing edited`,
+    );
+  });
+
+  it("edit nothing when the externalRef names a comment that is not the pause's card", async () => {
+    fake.add(THREAD, { login: "mallory", body: "just a comment", association: "NONE" });
+    const plain = thread().at(-1);
+    await channel.onPauseClosed(closedNotice("d1", `acme/ledger#7:comment:${String(plain?.id)}`));
+    await channel.onPauseClosed(closedNotice("d2", "acme/ledger#7:comment:999999"));
+    await channel.send(sendAsk({ pauseId: OTHER }));
+    await channel.onPauseClosed(closedNotice("d3", ref, OTHER));
     expect(fake.edits.size).toBe(0);
   });
 
@@ -147,14 +200,14 @@ describe("the notices", () => {
       body: `${real?.body.split("\n")[0] ?? ""}\nfake`,
       association: "NONE",
     });
-    await channel.onPauseClosed(closedNotice("d1"));
+    await channel.onPauseClosed(closedNotice("d1", ref));
     expect(fake.edits.get(real?.id ?? 0)).toBe(1);
     expect(thread().at(-1)?.body).toContain("fake");
     expect(fake.edits.size).toBe(1);
   });
 
   it("does not remember a delivery id that cannot sit in a marker, and still edits", async () => {
-    await channel.onPauseClosed(closedNotice("a b-->c"));
+    await channel.onPauseClosed(closedNotice("a b-->c", ref));
     expect(deliveriesOf(card()?.body ?? "")).toStrictEqual([]);
     expect(card()?.body).toContain("Closed (answered)");
   });

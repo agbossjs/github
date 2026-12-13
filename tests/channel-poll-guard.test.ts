@@ -1,5 +1,5 @@
 import { Channel, provide } from "@agboss/core";
-import { testUnit } from "@agboss/core/testing";
+import { testUnit, testSecret } from "@agboss/core/testing";
 import { days, seconds } from "@agboss/core/units";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -35,7 +35,7 @@ let settings: GitHubSettings;
 
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
-  settings = { auth: { kind: "token", token: { reveal: () => TOKEN } }, apiUrl: fake.url };
+  settings = { auth: { kind: "token", token: testSecret(TOKEN) }, apiUrl: fake.url };
 });
 afterEach(async () => {
   await fake.stop();

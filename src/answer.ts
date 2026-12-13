@@ -26,7 +26,7 @@ function commandOf(
   const found = COMMAND.exec(body);
   if (found === null) return undefined;
   const verb = found[1] === "approve" ? "approve" : "reject";
-  const words = (found[2] ?? "").split(/\s+/u).filter((word) => word !== "");
+  const words = (found[2] ?? "").trim().split(/\s+/u);
   const [first] = words;
   // no first word is the text "undefined", which is no pause id
   const pauseId = isPauseId(String(first)) ? first : undefined;

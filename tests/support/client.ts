@@ -1,4 +1,4 @@
-import { VirtualClock } from "@agboss/core/testing";
+import { VirtualClock, testSecret } from "@agboss/core/testing";
 import { GitHubClient, type GitHubSettings } from "../../src/index.js";
 import { FakeGitHub } from "./fake-github.js";
 
@@ -11,7 +11,7 @@ export async function clientOver(
 ): Promise<GitHubClient> {
   await Promise.resolve();
   const settings: GitHubSettings = {
-    auth: { kind: "token", token: { reveal: () => TOKEN } },
+    auth: { kind: "token", token: testSecret(TOKEN) },
     apiUrl: fake.url,
   };
   return new GitHubClient(settings, clock);

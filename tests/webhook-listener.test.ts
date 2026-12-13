@@ -1,4 +1,4 @@
-import { VirtualClock } from "@agboss/core/testing";
+import { VirtualClock, testSecret } from "@agboss/core/testing";
 import { request as httpRequest } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { githubWebhookListener, type GitHubWebhookListener } from "../src/index.js";
@@ -17,7 +17,7 @@ beforeEach(async () => {
   app = new FakeApp();
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
   listener = githubWebhookListener(app, {
-    secret: { reveal: () => SECRET },
+    secret: testSecret(SECRET),
     clock: new VirtualClock(),
     base: "/hooks/github",
     maxBodySize: 4096,
@@ -87,7 +87,7 @@ describe("githubWebhookListener over HTTP", () => {
 
   it("takes two secrets during a rotation", async () => {
     const rotating = githubWebhookListener(app, {
-      secret: ["old", { reveal: () => SECRET }],
+      secret: ["old", testSecret(SECRET)],
       clock: new VirtualClock(),
     });
     const second = await serve(rotating.handler);

@@ -1,5 +1,6 @@
 import {
   ChannelOutcome,
+  LogLevel,
   type ChannelAsk,
   type ChannelHandler,
   type ChannelPauseAnswerNotTakenEvent,
@@ -10,12 +11,14 @@ import {
   type ChannelPauseTimeoutChangedEvent,
   type ChannelPollAsk,
   type ChannelPollOutcome,
+  type Clock,
+  type Logger,
   type PauseInputOf,
 } from "@agboss/core";
 import { DEFAULT_ANSWER_RULES, type GitHubAnswerRules } from "./answer-rules.js";
 import { CardEditor } from "./card-editor.js";
 import { renderCard } from "./card.js";
-import { externalRefOf } from "./external-ref.js";
+import { externalRefOf, parseExternalRef } from "./external-ref.js";
 import { pollThread } from "./github-poll.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubWritePort } from "./github-write-port.js";
@@ -49,6 +52,9 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
   constructor(
     protected readonly writer: GitHubWritePort,
     protected readonly reader: GitHubReadPort,
+    /** Where a notice that names no card says so (`deps: [..., Logger, Clock]`, both); absent: it says nothing. */
+    protected readonly logger?: Logger,
+    protected readonly clock?: Clock,
   ) {}
 
   /** The Issue or Pull Request the pause is asked on: from the pause's input (a repository and a number the workflow chose). */
@@ -61,13 +67,13 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
 
   async send(ask: ChannelAsk<TTarget>): Promise<ChannelOutcome<TTarget>> {
     const issue = checkedIssueRef(this.issueOf(ask));
-    const cards = this.cards();
+    const cards = this.#cards();
     // a retried send finds its own card instead of posting a second one: the pause's id is the key
     const posted =
       (await cards.find(issue, ask.pauseId)) ??
       (await this.writer.createComment(issue, renderCard(ask)));
     if (ask.replaces !== undefined)
-      await cards.apply({ issue, pauseId: ask.replaces.pauseId }, replacedUpdate());
+      await cards.applyFound(issue, ask.replaces.pauseId, replacedUpdate());
     return ChannelOutcome.awaitReply({ externalRef: externalRefOf(issue, posted.id) });
   }
 
@@ -77,40 +83,51 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
   }
 
   async onPauseClosed(event: ChannelPauseClosedEvent<TTarget>): Promise<void> {
-    await this.edit(event, closedUpdate(event));
+    await this.#edit(event, closedUpdate(event));
   }
 
   async onPauseTimeoutChanged(event: ChannelPauseTimeoutChangedEvent<TTarget>): Promise<void> {
-    await this.edit(event, timeoutUpdate(event));
+    await this.#edit(event, timeoutUpdate(event));
   }
 
   async onPauseExpiring(event: ChannelPauseExpiringEvent<TTarget>): Promise<void> {
-    await this.edit(event, expiringUpdate(event));
+    await this.#edit(event, expiringUpdate(event));
   }
 
   async onPauseReassigned(event: ChannelPauseReassignedEvent<TTarget>): Promise<void> {
-    await this.edit(event, reassignedUpdate(event));
+    await this.#edit(event, reassignedUpdate(event));
   }
 
   async onPauseAnswerNotTaken(event: ChannelPauseAnswerNotTakenEvent<TTarget>): Promise<void> {
-    await this.edit(event, notTakenUpdate(event));
+    await this.#edit(event, notTakenUpdate(event));
   }
 
   async onPauseJoinFailed(event: ChannelPauseJoinFailedEvent<TTarget>): Promise<void> {
-    await this.edit(event, joinFailedUpdate());
+    await this.#edit(event, joinFailedUpdate());
   }
 
-  private cards(): CardEditor {
+  #cards(): CardEditor {
     return new CardEditor(this.reader, this.writer);
   }
 
-  private edit(
-    event: GitHubAsk<TTarget> & { readonly deliveryId: string },
+  /** The card is the comment the pause's `externalRef` names, on any instance; a pause with none has no card to edit. */
+  async #edit(
+    event: { readonly pauseId: string; readonly deliveryId: string; readonly externalRef?: string },
     update: Parameters<CardEditor["apply"]>[1],
   ): Promise<void> {
-    const issue = checkedIssueRef(this.issueOf(event));
-    return this.cards().apply(
-      { issue, pauseId: event.pauseId, deliveryId: event.deliveryId },
+    const ref = parseExternalRef(event.externalRef);
+    if (ref === undefined) {
+      if (this.logger !== undefined && this.clock !== undefined)
+        this.logger.write({
+          level: LogLevel.Info,
+          code: "github.notice-without-card",
+          message: `pause ${event.pauseId}: its notice names no GitHub card, nothing edited`,
+          time: this.clock.now(),
+        });
+      return;
+    }
+    await this.#cards().apply(
+      { ref, pauseId: event.pauseId, deliveryId: event.deliveryId },
       update,
     );
   }
