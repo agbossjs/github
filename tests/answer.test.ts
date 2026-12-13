@@ -21,6 +21,10 @@ describe("reading a comment", () => {
       kind: "decision",
       decision: { approved: true, reason: "looks good" },
     });
+    expect(read("/approve \t looks \t\t good \t")?.answer).toStrictEqual({
+      kind: "decision",
+      decision: { approved: true, reason: "looks good" },
+    });
   });
 
   it("reads the command from the first line that is not blank, and nothing from later lines", () => {
