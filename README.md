@@ -1,77 +1,201 @@
-# github
+# @agboss/github
 
-GitHub channel and listener for AGBoss HarnessDSL: Issue &amp; PR approvals, external tasks, signed webhooks and NAT-free polling. npm: @agboss/github.
+**Version 0.1.3 · Released 2026-12-17 · Maintained by [Pavel Ravvich](https://github.com/PavelRavvich)** · [What changed in 0.1.3](https://github.com/agbossjs/github/blob/github-v0.1.3/CHANGELOG.md)
 
-A pause (`@ToolApproval`, `@ExternalTask`) is asked on an Issue or Pull Request as a Markdown card and answered by a
-comment: `/approve [reason]`, `/reject [reason]`, or free text read by the pause's `@ChannelInterpreter`. No SDK:
-the REST client is `fetch`, the App's JWT is `node:crypto`. `@agboss/core` `0.1.3` is a peer dependency, pinned exactly.
+## What is @agboss/github?
 
-## Declare the channel
+`@agboss/github` is the GitHub pause channel for [AGBoss](https://github.com/agbossjs/agboss), a typed language for agent harnesses (HarnessDSL) embedded in TypeScript and compiled to LangGraph. When a run reaches a pause (`@ToolApproval` or `@ExternalTask`), the package asks a person on a GitHub Issue or Pull Request with a Markdown card, and the person answers with a comment. It has no GitHub SDK: the REST client is `fetch`, and the GitHub App's JWT is signed with `node:crypto`.
+
+What that gives an application:
+
+- **A card per pause.** One comment holds the question, who it is for and how to answer; it is posted once per pause, however often `send` is retried.
+- **Two ways back.** A signed `issue_comment` webhook, or a poll that needs no inbound port.
+- **A card that stays true.** Closed, expiring, reassigned and similar notices edit the card, once per delivery.
+- **Fail-closed answers.** An answer is bound to the pause's recorded card and to the person GitHub names.
+
+## What is new in @agboss/github 0.1.3?
+
+`@agboss/github` 0.1.3 is the first release of the package: it is not on npm before this version, so there is nothing to upgrade from. It is built against the published `@agboss/core` 0.1.3, and its notices edit the card by the event's `externalRef`. The full list is in the [changelog](https://github.com/agbossjs/github/blob/github-v0.1.3/CHANGELOG.md).
+
+- **Channel and listener:** `GitHubChannel`, `GitHubClient`, `githubWebhookListener` and the read and write ports.
+- **Notices by reference:** any instance finds the card from `event.externalRef` alone; a pause with no reference has no card, and its notice does nothing.
+- **Peer dependency:** `@agboss/core` `^0.1.3`.
+
+## How do I install @agboss/github?
+
+`@agboss/github` installs from npm next to `@agboss/core`. Version 0.1.3 declares the peer dependency `@agboss/core` `^0.1.3`, has no runtime dependencies, and runs on Node.js 22.16 or newer, as its [`package.json`](https://github.com/agbossjs/github/blob/github-v0.1.3/package.json) states. The package ships `dist`, the README, the `LICENSE` and a `NOTICE` file.
+
+```sh
+npm install @agboss/core @agboss/github
+```
+
+## How do I declare the channel on an Issue or Pull Request?
+
+A channel extends `GitHubChannel` and says where a pause's question goes with `issueOf`: an owner, a repository and an issue number. A Pull Request is an issue to GitHub's comments API, so the same reference serves both. `@agboss/github` 0.1.3 checks the owner and repository against GitHub's name rules before they reach a URL, and the number must be a positive integer.
 
 ```ts
+import { Channel, Clock, Logger } from "@agboss/core";
+import { days, seconds } from "@agboss/core/units";
+import {
+  GitHubChannel,
+  GitHubReadPort,
+  GitHubWritePort,
+  type GitHubAsk,
+  type GitHubIssueRef,
+} from "@agboss/github";
+import { RefundTask } from "./refund-task.js"; // your @ExternalTask or @ToolApproval
+
 @Channel({
   name: "refund-github-channel",
   description: "Asks on the refund's GitHub issue",
   target: RefundTask,
   ttl: days(1),
-  pollInterval: seconds(30), // NAT-free mode; at least seconds(5)
-  deps: [GitHubWritePort, GitHubReadPort, Logger, Clock], // both optional: a notice with no card says so there
+  pollInterval: seconds(30), // answers by polling; at least seconds(5)
+  deps: [GitHubWritePort, GitHubReadPort, Logger, Clock], // Logger and Clock are optional
 })
 export class RefundChannel extends GitHubChannel<RefundTask> {
   protected override issueOf(ask: GitHubAsk<RefundTask>): GitHubIssueRef {
-    return { owner: ask.input.owner, repo: ask.input.repo, number: ask.input.issue };
+    // read the input as the DTO the workflow sent (with generated flow types, ask.input is already typed)
+    const input = ask.input as unknown as { owner: string; repo: string; issue: number };
+    return { owner: input.owner, repo: input.repo, number: input.issue };
   }
 }
 ```
 
-List `GitHubClient` in the application's `services` and bind its settings, pure data read from `defineEnv`:
+- **`Logger` and `Clock`:** list both to have a notice that names no card say so in the log; list neither and it stays silent.
+- **Polling:** leave `pollInterval` out and the channel is never polled; the core requires at least `seconds(5)` when it is set.
+
+## How do I give the channel its GitHub credentials?
+
+`GitHubClient` implements both ports, `GitHubReadPort` (`effect: "reads"`, the only one `poll` may call) and `GitHubWritePort` (`effect: "writes-external"`, used by `send` and the notices). List it in the application's `services` and bind `GITHUB_SETTINGS` to a class that reads its secrets from `defineEnv`. The settings take either a personal access token or a GitHub App installation, and an optional `apiUrl`.
 
 ```ts
+import { Injectable, defineEnv, provide, secret, type InferEnv } from "@agboss/core";
+import {
+  GITHUB_SETTINGS,
+  GitHubClient,
+  type GitHubSettings,
+} from "@agboss/github";
+
+export const appEnv = defineEnv({
+  githubToken: secret("GITHUB_TOKEN"),
+  webhookSecret: secret("GITHUB_WEBHOOK_SECRET"),
+});
+
 @Injectable({ deps: [appEnv] })
-class Settings implements GitHubSettings {
-  readonly auth = { kind: "token", token: this.env.githubToken } as const; // secret("GITHUB_TOKEN")
-  constructor(private readonly env: typeof appEnv) {}
+export class Settings implements GitHubSettings {
+  readonly auth;
+  constructor(env: InferEnv<typeof appEnv>) {
+    this.auth = { kind: "token", token: env.githubToken } as const;
+  }
 }
-// provide(GITHUB_SETTINGS, Settings)
-// App instead of a token: { kind: "app", appId, installationId, privateKey: secret("GITHUB_APP_KEY") }
+
+// in the @Application: services: [GitHubClient, provide(GITHUB_SETTINGS, Settings), RefundChannel]
+// a GitHub App instead of a token: { kind: "app", appId, installationId, privateKey: <a secret holding the PEM key> }
 ```
 
-`GitHubClient` implements both ports: `GitHubReadPort` (`effect: "reads"`, what `poll` may call) and `GitHubWritePort`
-(`effect: "writes-external"`, what `send` and the notices call).
+- **App tokens:** an installation token is asked for with a JWT (RS256, nine minutes), kept until a minute before it ends, and asked for once however many calls need it at the same time.
+- **Rejected tokens:** a `401` drops the token and the call is made once more with a fresh one.
+- **GitHub Enterprise:** `apiUrl: "https://ghe.example.com/api/v3"`; the URL must be `https`, with no credentials, query or fragment, except `http` to a loopback host.
 
-## Two ways back
+## How do answers come back?
 
-- **Signed webhook.** `http.createServer(githubWebhookListener(app, { secret }).handler)`; add an `issue_comment`
-  webhook (content type JSON) with the same secret. `X-Hub-Signature-256` is verified over the raw bytes in constant time
-  and fails closed; a repeated `X-GitHub-Delivery` is refused (409); nothing of an unsigned request is read.
-- **NAT-free.** `poll` reads the thread (`since` the pause was asked, conditional with `ETag`: an unchanged thread is a
-  `304` and costs no rate-limit point) and offers the comment that answers the pause, with its author as the verified actor.
-  The pause's `externalRef` (`owner/repo#issue:comment:id`) is the cursor: any instance, after any restart, reads the same
-  thread and offers the same comment; the core's claim lets one poller in, and the pause is answered once.
+A pause is answered through one of two modes, and both read a comment with the same rules, so they cannot disagree about the same comment. Either way the channel only says who the person is (`{ id: login }`, taken from GitHub's own fields); whether that person may answer is the target's `permitAnswer`. The package never decides that for the application.
 
-Either way the channel only says who the person is (`{ id: login }`, from the payload's `sender`): whether they may answer
-is the target's `permitAnswer`. A command also needs a commenter the rules hear (`author_association` OWNER, MEMBER or
-COLLABORATOR by default; never a bot, never an edited comment).
+### How does the signed webhook work?
 
-## Keeping the card true
+`githubWebhookListener(app, { secret })` returns a `handler` for `http.createServer`. Add an `issue_comment` webhook to the repository (content type JSON) with the same secret. The `X-Hub-Signature-256` header is checked over the raw bytes in constant time before anything else, so nothing of an unsigned request is read, remembered or answered but a `401`.
 
-`issueOf` says where `send` posts the card. Every later notice (closed, timeout changed, expiring, reassigned, answer not
-taken, join failed) edits the card by the pause's `externalRef` alone (`owner/repo#issue:comment:id`, the notice's
-`event.externalRef`), so any instance does it and a restart loses nothing. The comment must open with the pause's own
-marker, or nothing is written. A pause with no `externalRef` has no card: its notice does nothing (and says so to the
-`Logger` (with a `Clock`), when given). A notice is applied once per `deliveryId`.
+```ts
+import { createServer } from "node:http";
+import { createApp } from "@agboss/core";
+import { githubWebhookListener } from "@agboss/github";
+import { RefundApplication } from "./refund-application.js"; // your @Application
 
-## Which pause a comment answers
+const app = await createApp(RefundApplication);
+const listener = githubWebhookListener(app, {
+  secret: process.env.GITHUB_WEBHOOK_SECRET ?? "", // a string or a secret, or a list of two while it is rotated; empty is refused
+  base: "/hooks/github", // the one path it serves; default: any
+});
+createServer(listener.handler).listen(8080);
+// on shutdown: await listener.settled() before closing the application
+```
 
-The newest card above it on the thread, or the pause a command names: `/approve <id> reason` (the id is on the card). The
-webhook answers a pause by its recorded `externalRef` only: the card must be on that thread and above the comment.
+| Answer to GitHub | Meaning                                                                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`            | `resumed` (the pause was answered) or `pong` (a `ping` event)                                                                                           |
+| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, no open pause for it |
+| `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                    |
+| `401`            | the signature is missing or wrong                                                                                                                       |
+| `403`            | the payload's `sender` is not the comment's author, a command comes from a commenter the rules do not hear, or the core refused the answer              |
+| `404`            | the command names a pause that is not on this thread above the comment                                                                                  |
+| `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                              |
+| `409`            | a repeated delivery id, or the pause is already closed                                                                                                  |
+| `422`            | the core could not interpret a free-text reply                                                                                                          |
+| `500`            | the webhook's own failure; `onError` is told, and the delivery id is given back so GitHub's redelivery can run                                          |
 
-## Limits
+A delivery id is claimed on arrival and remembered for 24 hours, up to 10,000 ids, as [`github-webhook.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/github-webhook.ts) defines (`LEDGER_AGE_MS`, `LEDGER_SIZE`).
 
-One thread's listing reads up to 1000 comments (more fails closed). Delivery ids are remembered in memory per instance;
-across instances the core's one-answer-per-pause rule is the guard. Pull request review events are not read.
+### How does NAT-free polling work?
 
-## Security
+`poll` reads the thread through the read-only `GitHubReadPort`, so an application behind NAT needs no inbound port. Each listing is conditional: every page is asked with the `ETag` of its last answer, and a `304` costs GitHub no rate-limit point. The pause's `externalRef` (`owner/repo#issue:comment:id`) is the only cursor, so any instance, after any restart, reads the same thread and offers the same comment.
 
-Secrets, signatures and payload bodies are never logged, never in an error, never in an answer. The token is sent only
-over `https` (plain `http` to a loopback host, for tests), and redirects are not followed.
+- **Order:** commands come first, oldest first; a free-text reply is offered only as the newest one, so a long conversation costs one reading by the `@ChannelInterpreter` per poll.
+- **Refused commenters:** the next poll offers the next candidate, so a comment the core refuses can delay an answer and never hide it.
+- **One answer:** the core's claim lets one poller in, and the pause is answered once.
+
+## Which comments answer a pause?
+
+A comment answers when a person the rules hear wrote it and it was never edited. It is a command when it opens with `/approve` or `/reject` (blank lines before it are fine), optionally followed by a reason on the same line; any other text is a free-text reply for the pause's `@ChannelInterpreter`. The defaults live in [`answer-rules.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/answer-rules.ts).
+
+- **Heard:** the author is a `User` (never a bot or an organisation) and its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, as `DEFAULT_ANSWERERS` lists.
+- **Never edited:** a comment whose `updated_at` differs from its `created_at` is ignored, because a changed command is not the command that was seen.
+- **Length:** a comment over 8,000 characters answers nothing (`MAX_COMMENT_LENGTH`).
+- **Which pause:** the newest card above the comment on the thread, or the pause a command names: `/approve <pauseId> reason`, with the id printed on the card.
+- **Decision:** `rules.decide` maps a command to the target's output; the default is `{ approved, reason? }`, which fits a `@ToolApproval`. Override `answerRules()` on the channel, and pass `rules` to the listener, to map `/approve` onto another target or to narrow who is heard.
+
+## How does the card stay true?
+
+`GitHubChannel` edits the card for every notice: closed, timeout changed, expiring, reassigned, answer not taken and join failed. A notice names its card by the pause's `externalRef` alone (the notice's `event.externalRef`), so any instance applies it and a restart loses nothing. The comment must open with the pause's own marker, or nothing is written.
+
+- **Once per delivery:** the card remembers the last 32 delivery ids in hidden HTML comments, so a redelivered notice edits nothing twice.
+- **Closed stays closed:** a late reminder never reopens a closed card.
+- **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
+- **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
+- **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut, and only well-formed logins and team slugs are mentioned.
+
+## What are the limits of @agboss/github?
+
+`@agboss/github` 0.1.3 is deliberately small, and its limits are stated in the code. The ones an operator meets are below; each is a constant in the source, linked from the text.
+
+- **Comments per thread:** a listing reads fewer than 1,000 comments (`MAX_PAGES` of 10 times `PAGE_SIZE` of 100 in [`comment-pages.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/comment-pages.ts)); a thread with more fails closed with `GitHubApiError`.
+- **Replays across instances:** delivery ids are remembered in memory, per instance; across instances the core's one-answer-per-pause rule is the guard.
+- **Open pauses per lookup:** a comment with no pause id is matched against at most 20 pages of 100 open pauses (`MAX_PAGES`, `PAGE_LIMIT` in [`pause-lookup.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/pause-lookup.ts)).
+- **Rate limits:** a wait of up to 10 seconds is sat out on the application's clock, at most twice; a longer one is thrown as `GitHubApiError` with its delay for the caller's backoff. Each call has a 30-second deadline.
+- **Events:** only `issue_comment` is read; Pull Request review events and review comments are not.
+
+## How does @agboss/github keep secrets safe?
+
+`@agboss/github` keeps secrets, signatures and payload bodies out of its logs, errors and answers. The token is sent only over `https` (plain `http` is accepted for a loopback host, for tests), redirects are not followed so a credential is never forwarded, and the signature is checked over the raw bytes before the body is parsed. The App's private key is read only to sign the JWT.
+
+- **Bound answers:** a comment answers a pause only when the pause's recorded card is on the same thread (compared case-insensitively) and above the comment; a pause with no recorded card is never answered by a webhook.
+- **Verified person:** the webhook's `sender` must be the comment's author, in login and type.
+- **Body limit:** the listener reads at most `maxBodySize` bytes and answers `413` without running anything beyond that.
+
+## How is @agboss/github tested?
+
+`@agboss/github` is tested with no network beyond a loopback fake of GitHub (`tests/support/fake-github.ts`), so `npm test` needs no token and no service. The tests include the core's published channel contract and `FakeTransportApp`, the webhook over real HTTP, the poller, the card editor and the GitHub client's rate-limit and ETag paths.
+
+```sh
+npm ci
+npm run check                 # root, format, suppressions, lint, types, knip, then the tests
+MUTATION_SHARD=signature npm run test:mutation   # or: cursor
+```
+
+- **`signature` shard:** mutation testing of [`signature.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/signature.ts), `delivery-ledger.ts`, `eligibility.ts` and `answer.ts`.
+- **`cursor` shard:** `poll-candidates.ts`, `github-poll.ts`, `external-ref.ts`, `pause-lookup.ts` and `marker.ts`.
+- **Gate:** each shard is listed in [`scripts/mutation-shards.mjs`](https://github.com/agbossjs/github/blob/github-v0.1.3/scripts/mutation-shards.mjs); CI runs them incrementally on every pull request and the nightly workflow runs them cold.
+
+## Which licence covers @agboss/github?
+
+`@agboss/github` 0.1.3 is licensed under Apache-2.0, a permissive open-source licence that allows commercial use, as its [`LICENSE`](https://github.com/agbossjs/github/blob/github-v0.1.3/LICENSE) and `package.json` state, with a [`NOTICE`](https://github.com/agbossjs/github/blob/github-v0.1.3/NOTICE) file shipped in the package.

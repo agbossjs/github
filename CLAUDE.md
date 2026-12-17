@@ -7,7 +7,8 @@ GitHub Issues and Pull Requests as an AGBoss pause channel (agbossjs/github#1): 
 - `npm run check:static` — root allowlist, format, suppressions (budget 0), lint, types, knip.
 - `npx vitest run --maxWorkers=2` — the tests: no network beyond a loopback fake of GitHub (`tests/support/fake-github.ts`).
 - `MUTATION_SHARD=signature|cursor npm run test:mutation` — Stryker, `--concurrency 2` on a shared machine.
-- Dev install while `@agboss/core` 0.1.3 is unpublished: install everything else, then `npm install --no-save <core tarball>`.
+- `npm ci` installs the published `@agboss/core` 0.1.3 from the registry (`package-lock.json`); never a tarball or a git URL.
+- Release: `release/<version>` PR assembles `CHANGELOG.md` (`scripts/changelog-assemble.mjs`); a tag `github-vX.Y.Z` publishes (`.github/workflows/release.yml`).
 
 ## Rules
 
