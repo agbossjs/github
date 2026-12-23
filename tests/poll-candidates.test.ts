@@ -99,4 +99,46 @@ describe("the candidates the core refused (#1569)", () => {
   it("an id that names no comment changes nothing", () => {
     expect(idsWith(["999", "10"])).toStrictEqual([11, 12, 14]);
   });
+
+  describe("a refused comment still supersedes its author's earlier ones", () => {
+    const idsOf = (list: readonly GitHubComment[], refused: readonly string[]) =>
+      ids(candidatesOf(list, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES, new Set(refused)));
+
+    it("the same person's earlier answer is not applied when the newer one is refused", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "words A"),
+        comment(12, "alice", "words B"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([]);
+    });
+
+    it("a command of the same person is superseded too", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "/approve"),
+        comment(12, "alice", "/reject"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([]);
+    });
+
+    it("falls back only to other authors: a stranger's refused reply does not hide a valid one", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "bob", "words A"),
+        comment(12, "mallory", "words B"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([11]);
+    });
+
+    it("an earlier comment of the author after the refused one still counts", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "words A"),
+        comment(12, "alice", "words B"),
+        comment(13, "alice", "words C"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([13]);
+    });
+  });
 });

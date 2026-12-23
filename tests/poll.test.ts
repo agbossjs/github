@@ -256,12 +256,12 @@ describe("candidates the core refused (#1569)", () => {
     ).toStrictEqual({ kind: ChannelOutcomeKind.AwaitReply, externalRef });
   });
 
-  it("with 65 refusals the core keeps the newest 64: the forgotten one is offered again, never ahead of a valid answer for good", async () => {
+  it("with 65 refusals the core keeps the newest 64: the forgotten one is superseded by its author's later refused ones, so the valid answer is found", async () => {
     const externalRef = await posted();
     const spam = Array.from({ length: 65 }, () => String(say("mallory", "/approve").id));
     const valid = say("alice", "/reject");
     const kept = spam.slice(-64);
-    expect(await offeredId(externalRef, kept, 1)).toBe(spam[0]);
+    expect(await offeredId(externalRef, kept, 1)).toBe(String(valid.id));
     expect(await offeredId(externalRef, kept, 2)).toBe(String(valid.id));
   });
 });

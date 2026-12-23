@@ -18,7 +18,8 @@ export interface PollCandidate {
  * them. Commands come first, oldest first; a free-text reply, if any, only as the newest of them — so a long
  * conversation costs the interpreter one reading per poll, not one per comment. A comment the core refused
  * (`refused`, the pause's `refusedCandidateIds`, #1569) is not a candidate: it is dropped before the newest reply is
- * picked, so a refused reply never hides an older one that may be answered.
+ * picked, so a refused reply never hides an older one by another author that may be answered; but it still supersedes
+ * what its own author said before it: that person's earlier comments are not offered (a replaced answer is not applied).
  */
 export function candidatesOf(
   comments: readonly GitHubComment[],
@@ -30,17 +31,24 @@ export function candidatesOf(
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
   const found: PollCandidate[] = [];
   let positional = card.pauseId;
+  const supersededBefore = new Map<string, number>();
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
       positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
-    if (refused.has(candidateIdOf(comment))) continue;
+    if (refused.has(candidateIdOf(comment))) {
+      // refused, it still is what this person said last: what they said before is superseded
+      supersededBefore.set(comment.login, comment.id);
+      continue;
+    }
     const answer = answerOf(comment, positional, card.pauseId, rules);
     if (answer !== undefined) found.push({ comment, answer });
   }
-  return inOfferOrder(found);
+  return inOfferOrder(
+    found.filter((one) => one.comment.id > (supersededBefore.get(one.comment.login) ?? 0)),
+  );
 }
 
 const NONE_REFUSED: ReadonlySet<string> = new Set();
