@@ -38,9 +38,22 @@ const INPUT = {
   node: "pay",
   fields: ["amount", "currency"],
   expected: [
-    { field: "amount", slot: "pay.amount", dtoName: "Money", producers: ["quote"] },
-    { field: "currency", slot: "pay.currency", dtoName: "Text", producers: ["quote", "fx"] },
+    {
+      field: "amount",
+      slot: "pay.amount",
+      dtoName: "Money",
+      description: "value: how much",
+      producers: ["quote"],
+    },
+    {
+      field: "currency",
+      slot: "pay.currency",
+      dtoName: "Text",
+      description: "code: which",
+      producers: ["quote", "fx"],
+    },
   ],
+  expectedReply: 'a JSON object: {"amount": {"value": <number>}, "currency": {"code": <text>}}',
 };
 const sendAsk = {
   pauseId: PAUSE,
@@ -71,29 +84,29 @@ afterEach(async () => {
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   it("shows every expected field on its own line and asks for the values, not for a command", async () => {
-    await channel.send(sendAsk);
+    await channel.send(sendAsk as never);
     const card = fake.comments("acme", "ledger", 7)[0]?.body ?? "";
     expect(card).toContain(
       [
         "```text",
         "workflow: refund-flow",
         "node: pay",
-        "amount: Money (slot pay.amount, from quote)",
-        "currency: Text (slot pay.currency, from quote, fx)",
+        "amount: value: how much (Money, slot pay.amount, from quote)",
+        "currency: code: which (Text, slot pay.currency, from quote, fx)",
         "```",
       ].join("\n"),
     );
     expect(card).toContain(
-      'Reply in a comment below with this JSON, filled in:\n\n```text\n{"amount": ..., "currency": ...}\n```',
+      `Reply in a comment below with:\n\n\`\`\`text\n${INPUT.expectedReply}\n\`\`\``,
     );
     expect(card).not.toContain("/approve");
     expect(card).toContain(`Request id: \`${PAUSE}\``);
   });
 
   it("takes a person's free-text answer by poll, as their words for the pause's interpreter", async () => {
-    const sent = (await channel.send(sendAsk)) as { externalRef: string };
+    const sent = (await channel.send(sendAsk as never)) as { externalRef: string };
     fake.add(THREAD, { login: "alice", body: "the amount is 12 euros" });
-    expect(await channel.poll(pollAsk(sent.externalRef))).toMatchObject({
+    expect(await channel.poll(pollAsk(sent.externalRef) as never)).toMatchObject({
       kind: ChannelOutcomeKind.Replied,
       reply: "the amount is 12 euros",
       actor: { id: "alice" },
@@ -105,6 +118,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
     const webhook = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      channel: "github",
       secrets: [SECRET],
       clock: new VirtualClock(),
     });
@@ -127,6 +141,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     app.failures.push(new PauseError.UninterpretableReply("no value"));
     const webhook = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      channel: "github",
       secrets: [SECRET],
       clock: new VirtualClock(),
     });

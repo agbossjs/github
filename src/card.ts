@@ -1,3 +1,4 @@
+import { fenced } from "./fence.js";
 import { howToAnswer, missingInputLines, missingInputOf } from "./missing-input.js";
 import { openingOf, regionOf, withRegion } from "./marker.js";
 
@@ -25,13 +26,6 @@ const LOGIN =
  * input (a model's tool arguments) can write a marker the card's own edits would later find first.
  */
 const inert = (text: string): string => text.replaceAll("<!--", "<!\u200b--");
-
-/** A code fence longer than any run of backticks in `text`, so nothing in `text` can close it and become markup. */
-function fenced(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/gu)].map((run) => run[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${text}\n${fence}`;
-}
 
 /** The start of `text` that fits `limit` (never cut inside a character), and how much is left out. */
 function clip(text: string, limit: number): string {

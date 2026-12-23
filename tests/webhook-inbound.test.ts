@@ -31,6 +31,7 @@ beforeEach(() => {
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
   webhook = new GitHubWebhook(app, {
     writer: new FakeWriter(),
+    channel: "github",
     secrets: [SECRET],
     clock,
     onError: () => undefined,

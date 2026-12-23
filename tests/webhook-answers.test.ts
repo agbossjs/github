@@ -28,6 +28,7 @@ const build = (extra: Partial<GitHubWebhookSettings> = {}): GitHubWebhook =>
     secrets: [SECRET],
     clock: new VirtualClock(),
     writer,
+    channel: "refunds",
     onError: (error) => errors.push(error),
     ...extra,
   });
@@ -53,13 +54,15 @@ beforeEach(() => {
 
 describe("the application the webhook starts on", () => {
   it("must queue answers: one that only resumes is refused, by the listener too", () => {
-    const old = { listPauses: () => Promise.resolve({ items: [] }), resume: () => undefined };
+    const old = { resume: () => undefined };
     const bad = old as Partial<GitHubWebhookApp> as GitHubWebhookApp;
     const clock = new VirtualClock();
     expect(() => new GitHubWebhook(bad, { secrets: [SECRET], clock, writer })).toThrow(
       "needs app.enqueueResume (@agboss/core 0.1.4 or newer)",
     );
-    expect(() => githubWebhookListener(bad, { secret: SECRET, clock, writer })).toThrow(TypeError);
+    expect(() =>
+      githubWebhookListener(bad, { secret: SECRET, clock, writer, channel: "refunds" }),
+    ).toThrow(TypeError);
   });
 });
 
@@ -78,6 +81,17 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       200,
       "uninterpretable",
       "I could not read that as an answer.",
+    ],
+    [
+      "UninterpretableReply that knows what it waits for",
+      new PauseError.UninterpretableReply({
+        message: "x",
+        expected: "a plain value: <whole number>",
+      }),
+      200,
+      "uninterpretable",
+      // in a fence: GitHub would drop <whole number> as an unknown tag
+      "I could not read that as an answer. Please write:\n\n```text\na plain value: <whole number>\n```",
     ],
     [
       "ChannelInterpreterMissing",
@@ -121,6 +135,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       tenantId: "t1",
       externalRef: CARD,
       status: PauseStatus.Resolved,
+      channel: "refunds",
     });
     expect((await send({ body: `/approve ${OTHER}` })).result).toBe("closed");
     expect(await told()).toStrictEqual([`${NOTE}${GONE}`]);
@@ -167,7 +182,7 @@ describe("an answer that could not be recorded", () => {
   });
 
   it("a comment whose pause could not be looked up is a 500 and told nothing: it may be for nobody", async () => {
-    app.listPauses = () => Promise.reject(new Error("store down"));
+    app.findPauses = () => Promise.reject(new Error("store down"));
     expect((await send({ body: "nice weather" })).status).toBe(500);
     expect(await told()).toStrictEqual([]);
   });
@@ -214,11 +229,13 @@ describe("two channels and two tenants on one thread", () => {
   );
 
   it("answers none when two open pauses claim the newest card", async () => {
-    app.pauses.push({
-      pauseId: "8".repeat(32),
-      tenantId: "t8",
-      externalRef: "acme/ledger#7:comment:1800",
-    });
+    for (const digit of ["8", "9"])
+      app.pauses.push({
+        pauseId: digit.repeat(32),
+        tenantId: `t${digit}`,
+        externalRef: "acme/ledger#7:comment:1800",
+        channel: "refunds",
+      });
     expect((await send()).result).toBe("no-pause");
     expect(app.resumes).toStrictEqual([]);
   });
@@ -226,7 +243,7 @@ describe("two channels and two tenants on one thread", () => {
   it("answers none when the open pauses are too many to read: the newest card may be among the rest", async () => {
     app.pageSize = 1;
     for (let i = 0; i < 20; i += 1)
-      app.pauses.push({ pauseId: String(i).padStart(32, "7"), tenantId: "t1" });
+      app.pauses.push({ pauseId: String(i).padStart(32, "7"), tenantId: "t1", channel: "refunds" });
     expect((await send()).result).toBe("no-pause");
     expect((await send({ body: `/approve ${PAUSE}` })).result).toBe("recorded");
   });
@@ -249,7 +266,12 @@ describe("the listener", () => {
     writer.createComment = () => until.then(() => ({ id: 1 }));
     app.failures.push(new PauseError.NotPaused({ message: "x" }));
     const clock = new VirtualClock();
-    const listener = githubWebhookListener(app, { secret: SECRET, clock, writer });
+    const listener = githubWebhookListener(app, {
+      secret: SECRET,
+      clock,
+      writer,
+      channel: "refunds",
+    });
     const server = await serve(listener.handle);
     try {
       expect((await post(server.url, signed(commentPayload()))).status).toBe(200);

@@ -13,6 +13,7 @@ const SHARDS = {
       "src/answer.ts",
       "src/comment-answerer.ts",
       "src/answer-refusal.ts",
+      "src/fence.ts",
       "src/person-teller.ts",
       "src/webhook-app.ts",
     ],
@@ -22,6 +23,7 @@ const SHARDS = {
       "tests/answer.test.ts",
       "tests/webhook.test.ts",
       "tests/webhook-answers.test.ts",
+      "tests/card-limits.test.ts",
     ],
   },
   // which pause a comment answers, and the poll's cursor, rotation and idempotence

@@ -32,9 +32,9 @@ export interface GitHubWebhookSettings extends LookupOptions {
   readonly clock?: Clock;
   /**
    * The name of the `@Channel` whose pauses this webhook answers: a comment answers no pause asked through another one.
-   * The inbound metric (#1612) is told of it too. Absent: a pause of any channel, and `"github"` for the metric.
+   * The inbound metric (#1612) is told of it too.
    */
-  readonly channel?: string;
+  readonly channel: string;
   /** Told of an error that was the webhook's own (a 500, or a comment to a person that could not be posted): never carries a body or a header. */
   readonly onError?: (error: unknown) => void;
 }
@@ -148,7 +148,7 @@ export class GitHubWebhook {
   }
 
   #report(startedAt: number, answered: WebhookResult): void {
-    reportInbound(this.app, this.#clock, this.settings.channel ?? "github", startedAt, answered);
+    reportInbound(this.app, this.#clock, this.settings.channel, startedAt, answered);
   }
 
   async #process(

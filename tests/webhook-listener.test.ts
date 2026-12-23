@@ -19,6 +19,7 @@ beforeEach(async () => {
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
   listener = githubWebhookListener(app, {
     writer: new FakeWriter(),
+    channel: "github",
     secret: testSecret(SECRET),
     clock: new VirtualClock(),
     base: "/hooks/github",
@@ -80,6 +81,7 @@ describe("githubWebhookListener over HTTP", () => {
   it("serves any path when it is given none", async () => {
     const open = githubWebhookListener(app, {
       writer: new FakeWriter(),
+      channel: "github",
       secret: SECRET,
       clock: new VirtualClock(),
     });
@@ -94,6 +96,7 @@ describe("githubWebhookListener over HTTP", () => {
   it("takes two secrets during a rotation", async () => {
     const rotating = githubWebhookListener(app, {
       writer: new FakeWriter(),
+      channel: "github",
       secret: ["old", testSecret(SECRET)],
       clock: new VirtualClock(),
     });

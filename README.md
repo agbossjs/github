@@ -104,7 +104,7 @@ A pause is answered through one of two modes, and both read a comment with the s
 
 ### How does the signed webhook work?
 
-`githubWebhookListener(app, { secret, writer })` returns a listener whose `handle` is for `http.createServer`. It is `{ kind: "node-http", handle, settled }`, the listener `@agboss/core/http` takes in `webhooks`, so an application served by it mounts this one as it is; `settled()` covers the work that outlives its answer, and the drain waits for it. Add an `issue_comment` webhook to the repository (content type JSON) with the same secret. The `X-Hub-Signature-256` header is checked over the raw bytes in constant time before anything else, so nothing of an unsigned request is read, remembered or answered but a `401`.
+`githubWebhookListener(app, { secret, writer, channel })` returns a listener whose `handle` is for `http.createServer`. It is `{ kind: "node-http", handle, settled }`, the listener `@agboss/core/http` takes in `webhooks`, so an application served by it mounts this one as it is; `settled()` covers the work that outlives its answer, and the drain waits for it. Add an `issue_comment` webhook to the repository (content type JSON) with the same secret. The `X-Hub-Signature-256` header is checked over the raw bytes in constant time before anything else, so nothing of an unsigned request is read, remembered or answered but a `401`.
 
 ```ts
 import { createServer } from "node:http";
@@ -116,7 +116,7 @@ const app = await createApp(RefundApplication);
 const listener = githubWebhookListener(app, {
   secret: process.env.GITHUB_WEBHOOK_SECRET ?? "", // a string or a secret, or a list of two while it is rotated; empty is refused
   writer: app.resolve(GitHubWritePort), // comments on the thread when an answer is not taken
-  channel: "refund-github-channel", // the @Channel name: only pauses asked through it are answered
+  channel: "refund-github-channel", // the @Channel name, required: only pauses asked through it are answered
   base: "/hooks/github", // the one path it serves; default: any
 });
 createServer(listener.handle).listen(8080);
@@ -134,9 +134,9 @@ createServer(listener.handle).listen(8080);
 | `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                                                       |
 | `500`            | the answer could not be recorded; `onError` is told, and the delivery id is given back so that a redelivery can run                                                              |
 
-An answer is recorded with `app.enqueueResume`, and GitHub is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so an `Ingress` instance can take answers. The listener throws at its start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
+An answer is recorded with `app.enqueueResume`, and GitHub is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so an `Ingress` instance can take answers. The listener throws at its start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Give it the application that `createApp` returned, not an object that wraps it: a comment's pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance (`app.listPauses` masks that reference by the application's PII policies, and a comment's id reads like a phone number). Keep at least one instance that runs work, or recorded answers wait for it.
 
-A person whose answer is not taken is told why in a comment on the thread: the request is closed, they may not answer it, the text cannot be read, or the pause does not take that answer. GitHub does not send a failed delivery again by itself, so a person whose answer could not be recorded is asked to comment again. On a busy thread set `rules: { acceptReplies: false }`, or every comment of a person the rules hear is read as an answer. The channel's own comments never are.
+A person whose answer is not taken is told why in a comment on the thread: the request is closed, they may not answer it, the text cannot be read (with what the pause waits for, when the core knows it), or the pause does not take that answer. GitHub does not send a failed delivery again by itself, so a person whose answer could not be recorded is asked to comment again. On a busy thread set `rules: { acceptReplies: false }`, or every comment of a person the rules hear is read as an answer. The channel's own comments never are.
 
 A delivery id is claimed on arrival and remembered for 24 hours, up to 10,000 ids, as [`github-webhook.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/github-webhook.ts) defines (`LEDGER_AGE_MS`, `LEDGER_SIZE`).
 
@@ -167,7 +167,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
 - **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
 - **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most.
-- **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field and says how to answer (the value itself for one field, a JSON object for several), with no `/approve` or `/reject`.
+- **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, and says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields), with no `/approve` or `/reject`. The core reads such a comment without a model.
 
 ## What are the limits of @agboss/github?
 

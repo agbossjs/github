@@ -22,6 +22,7 @@ beforeEach(async () => {
   app = new FakeTransportApp();
   listener = githubWebhookListener(queueing(app), {
     writer: new FakeWriter(),
+    channel: "refund-approval-channel",
     secret: SECRET,
     clock: new VirtualClock(),
   });

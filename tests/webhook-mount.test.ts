@@ -23,6 +23,7 @@ describe("the listener as @agboss/core/http mounts it", () => {
       secret: SECRET,
       clock: new VirtualClock(),
       writer: new FakeWriter(),
+      channel: "github",
     });
     const { kind, handle, settled } = mounted;
     expect(kind).toBe("node-http");

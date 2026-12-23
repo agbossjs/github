@@ -46,7 +46,12 @@ channelTransportContract({
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
     const channel = new ContractChannel(client, client);
-    const webhook = new GitHubWebhook(queueing(app), { writer: client, secrets: [SECRET], clock });
+    const webhook = new GitHubWebhook(queueing(app), {
+      writer: client,
+      secrets: [SECRET],
+      clock,
+      channel: "refund-approval-channel",
+    });
     const cardsOf = (pauseId: string) =>
       fake.comments("acme", "ledger", 7).filter((one) => pauseIdOfCard(one.body) === pauseId);
     // the pause's card is on its thread, as `send` left it; so is the one a later send will replace

@@ -29,5 +29,5 @@ export {
   type GitHubWebhookListenerOptions,
 } from "./github-webhook-listener.js";
 export { GitHubWebhook, type WebhookRequest, type WebhookResult } from "./github-webhook.js";
-export type { GitHubWebhookApp, WebhookScope } from "./webhook-app.js";
+export type { GitHubWebhookApp } from "./webhook-app.js";
 export { signatureOf } from "./signature.js";
