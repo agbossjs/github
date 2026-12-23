@@ -2,12 +2,8 @@ import { PauseClosedReason, PauseError, PauseStatus, ValidationError } from "@ag
 import { VirtualClock } from "@agboss/core/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderCard } from "../src/card.js";
-import {
-  GitHubWebhook,
-  githubWebhookListener,
-  type GitHubWebhookApp,
-  type GitHubWebhookSettings,
-} from "../src/index.js";
+import type { GitHubWebhookSettings } from "../src/github-webhook.js";
+import { GitHubWebhook, githubWebhookListener, type GitHubWebhookApp } from "../src/index.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { FakeWriter } from "./support/fake-writer.js";

@@ -71,7 +71,7 @@ afterEach(async () => {
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   it("shows every expected field on its own line and asks for the values, not for a command", async () => {
-    await channel.send(sendAsk);
+    await channel.send(sendAsk as never);
     const card = fake.comments("acme", "ledger", 7)[0]?.body ?? "";
     expect(card).toContain(
       [
@@ -91,9 +91,9 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   });
 
   it("takes a person's free-text answer by poll, as their words for the pause's interpreter", async () => {
-    const sent = (await channel.send(sendAsk)) as { externalRef: string };
+    const sent = (await channel.send(sendAsk as never)) as { externalRef: string };
     fake.add(THREAD, { login: "alice", body: "the amount is 12 euros" });
-    expect(await channel.poll(pollAsk(sent.externalRef))).toMatchObject({
+    expect(await channel.poll(pollAsk(sent.externalRef) as never)).toMatchObject({
       kind: ChannelOutcomeKind.Replied,
       reply: "the amount is 12 euros",
       actor: { id: "alice" },
