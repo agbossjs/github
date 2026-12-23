@@ -1,5 +1,4 @@
 import { Channel, ChannelOutcomeKind, HoldMissingInputTask } from "@agboss/core";
-import type { ChannelAsk, ChannelPollAsk } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { days, seconds } from "@agboss/core/units";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -46,17 +45,16 @@ const sendAsk = {
   pauseId: PAUSE,
   input: INPUT,
   trail: [],
-} as unknown as ChannelAsk<HoldMissingInputTask>;
-const pollAsk = (externalRef: string): ChannelPollAsk<HoldMissingInputTask> =>
-  ({
-    pauseId: PAUSE,
-    input: INPUT,
-    askedAt: ASKED_AT,
-    attempt: 1,
-    refusedCandidateIds: [],
-    externalRef,
-    signal: new AbortController().signal,
-  }) as unknown as ChannelPollAsk<HoldMissingInputTask>;
+};
+const pollAsk = (externalRef: string) => ({
+  pauseId: PAUSE,
+  input: INPUT,
+  askedAt: ASKED_AT,
+  attempt: 1,
+  refusedCandidateIds: [],
+  externalRef,
+  signal: new AbortController().signal,
+});
 
 let fake: FakeGitHub;
 let channel: MissingInputChannel;
@@ -71,18 +69,23 @@ afterEach(async () => {
 });
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
-  it("renders the node and every expected field — slot, shape and producers — in the card", async () => {
+  it("shows every expected field on its own line and asks for the values, not for a command", async () => {
     await channel.send(sendAsk);
     const card = fake.comments("acme", "ledger", 7)[0]?.body ?? "";
-    for (const text of [
-      "refund-flow",
-      '"node": "pay"',
-      '"field": "amount"',
-      '"slot": "pay.currency"',
-      '"dtoName": "Money"',
-      '"fx"',
-    ])
-      expect(card).toContain(text);
+    expect(card).toContain(
+      [
+        "```text",
+        "workflow: refund-flow",
+        "node: pay",
+        "amount: Money (slot pay.amount, from quote)",
+        "currency: Text (slot pay.currency, from quote, fx)",
+        "```",
+      ].join("\n"),
+    );
+    expect(card).toContain(
+      'Reply in a comment below with this JSON, filled in:\n\n```text\n{"amount": ..., "currency": ...}\n```',
+    );
+    expect(card).not.toContain("/approve");
     expect(card).toContain(`Request id: \`${PAUSE}\``);
   });
 

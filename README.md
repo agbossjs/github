@@ -162,7 +162,8 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Closed stays closed:** a late reminder never reopens a closed card.
 - **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
 - **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
-- **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut, and only well-formed logins and team slugs are mentioned.
+- **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most.
+- **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field and says how to answer (the value itself for one field, a JSON object for several), with no `/approve` or `/reject`.
 
 ## What are the limits of @agboss/github?
 

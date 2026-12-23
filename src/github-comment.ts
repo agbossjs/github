@@ -1,3 +1,5 @@
+import { isRecord } from "./json.js";
+
 /** One comment of an Issue or Pull Request, as much of GitHub's JSON as the channel reads. */
 export interface GitHubComment {
   readonly id: number;
@@ -13,9 +15,6 @@ export interface GitHubComment {
 }
 
 type Json = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
