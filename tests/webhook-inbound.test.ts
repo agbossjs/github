@@ -7,11 +7,15 @@ import { FakeApp } from "./support/fake-app.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 
 // reportChannelInbound (#1612) records on the application's meter; the test takes the reports themselves
-const reports = vi.hoisted(() => [] as { app: object; report: Record<string, unknown> }[]);
+interface Inbound {
+  readonly channel?: string;
+  readonly outcome?: string;
+  readonly durationSeconds?: number;
+}
+const reports = vi.hoisted(() => [] as { app: object; report: Inbound }[]);
 vi.mock("@agboss/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@agboss/core")>()),
-  reportChannelInbound: (app: object, report: Record<string, unknown>) =>
-    reports.push({ app, report }),
+  reportChannelInbound: (app: object, report: Inbound) => reports.push({ app, report }),
 }));
 
 let app: FakeApp;
@@ -26,7 +30,7 @@ beforeEach(() => {
   webhook = new GitHubWebhook(app, { secrets: [SECRET], clock, onError: () => undefined });
 });
 
-const outcomes = (): unknown[] => reports.map((one) => one.report["outcome"]);
+const outcomes = (): unknown[] => reports.map((one) => one.report.outcome);
 
 describe("the inbound metric (#1612): one report per delivery", () => {
   it("accepted when a pause was resumed, with the webhook transport and the channel's name", async () => {
@@ -44,16 +48,16 @@ describe("the inbound metric (#1612): one report per delivery", () => {
   it("names the channel the settings name", async () => {
     const named = new GitHubWebhook(app, { secrets: [SECRET], clock, channel: "ops-github" });
     await named.handle(signed(commentPayload()));
-    expect(reports[0]?.report["channel"]).toBe("ops-github");
+    expect(reports[0]?.report.channel).toBe("ops-github");
   });
 
   it("measures the seconds the delivery took on the application's clock", async () => {
     app.resume = async () => {
-      await clock.advance(1500);
+      await clock.advance("1500ms");
       return {};
     };
     await webhook.handle(signed(commentPayload()));
-    expect(reports[0]?.report["durationSeconds"]).toBe(1.5);
+    expect(reports[0]?.report.durationSeconds).toBe(1.5);
   });
 
   it("unauthorized for a bad signature, a sender who is not the author, and a person the core refuses", async () => {
