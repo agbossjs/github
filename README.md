@@ -104,7 +104,7 @@ A pause is answered through one of two modes, and both read a comment with the s
 
 ### How does the signed webhook work?
 
-`githubWebhookListener(app, { secret })` returns a `handler` for `http.createServer`. Add an `issue_comment` webhook to the repository (content type JSON) with the same secret. The `X-Hub-Signature-256` header is checked over the raw bytes in constant time before anything else, so nothing of an unsigned request is read, remembered or answered but a `401`.
+`githubWebhookListener(app, { secret, writer })` returns a listener whose `handle` is for `http.createServer`. It is `{ kind: "node-http", handle, settled }`, the listener `@agboss/core/http` takes in `webhooks`, so an application served by it mounts this one as it is; `settled()` covers the work that outlives its answer, and the drain waits for it. Add an `issue_comment` webhook to the repository (content type JSON) with the same secret. The `X-Hub-Signature-256` header is checked over the raw bytes in constant time before anything else, so nothing of an unsigned request is read, remembered or answered but a `401`.
 
 ```ts
 import { createServer } from "node:http";
@@ -119,7 +119,7 @@ const listener = githubWebhookListener(app, {
   channel: "refund-github-channel", // the @Channel name: only pauses asked through it are answered
   base: "/hooks/github", // the one path it serves; default: any
 });
-createServer(listener.handler).listen(8080);
+createServer(listener.handle).listen(8080);
 // on shutdown: await listener.settled() before closing the application
 ```
 

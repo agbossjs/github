@@ -250,7 +250,7 @@ describe("the listener", () => {
     app.failures.push(new PauseError.NotPaused({ message: "x" }));
     const clock = new VirtualClock();
     const listener = githubWebhookListener(app, { secret: SECRET, clock, writer });
-    const server = await serve(listener.handler);
+    const server = await serve(listener.handle);
     try {
       expect((await post(server.url, signed(commentPayload()))).status).toBe(200);
       let isSettled = false;

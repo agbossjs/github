@@ -25,7 +25,7 @@ beforeEach(async () => {
     secret: SECRET,
     clock: new VirtualClock(),
   });
-  server = await serve(listener.handler);
+  server = await serve(listener.handle);
 });
 afterEach(async () => {
   await server.stop();

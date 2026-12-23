@@ -25,7 +25,7 @@ beforeEach(async () => {
     maxBodySize: 4096,
     onError: (error) => errors.push(error),
   });
-  server = await serve(listener.handler);
+  server = await serve(listener.handle);
 });
 afterEach(async () => {
   await server.stop();
@@ -83,7 +83,7 @@ describe("githubWebhookListener over HTTP", () => {
       secret: SECRET,
       clock: new VirtualClock(),
     });
-    const second = await serve(open.handler);
+    const second = await serve(open.handle);
     try {
       expect((await post(`${second.url}/any/where`, signed(commentPayload()))).status).toBe(200);
     } finally {
@@ -97,7 +97,7 @@ describe("githubWebhookListener over HTTP", () => {
       secret: ["old", testSecret(SECRET)],
       clock: new VirtualClock(),
     });
-    const second = await serve(rotating.handler);
+    const second = await serve(rotating.handle);
     try {
       expect((await post(second.url, signed(commentPayload(), { secret: "old" }))).status).toBe(
         200,
@@ -144,7 +144,7 @@ describe("githubWebhookListener over HTTP", () => {
           throw new Error("onError throws");
         },
       });
-      const second = await serve(throwing.handler);
+      const second = await serve(throwing.handle);
       try {
         await new Promise<void>((resolve) => {
           const req = httpRequest(second.url, {

@@ -106,7 +106,7 @@ describe("the inbound metric (#1612): one report per delivery", () => {
 
   it("ignored for a body over the listener's limit", async () => {
     const options = { secret: SECRET, clock, writer: new FakeWriter(), maxBodySize: 10 };
-    const server = await serve(githubWebhookListener(app, options).handler);
+    const server = await serve(githubWebhookListener(app, options).handle);
     try {
       expect((await post(server.url, signed(commentPayload()))).status).toBe(413);
     } finally {
