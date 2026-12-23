@@ -1,3 +1,4 @@
+import { howToAnswer, missingInputLines, missingInputOf } from "./missing-input.js";
 import { openingOf, regionOf, withRegion } from "./marker.js";
 
 /** What a card is rendered from: the pause's ask, as `send` got it. */
@@ -10,8 +11,11 @@ export interface CardAsk {
   readonly assignees?: readonly string[];
 }
 
-/** GitHub refuses a comment over 65536 characters; the card stays well under, whatever the input is. */
+/** GitHub refuses a comment over 65536 characters; the parts of a card together stay well under, whatever the ask is. */
 const MAX_INPUT_LENGTH = 20_000;
+const MAX_TOOL_LENGTH = 5_000;
+const MAX_SHAPE_LENGTH = 5_000;
+const MAX_MENTIONS = 50;
 
 const LOGIN =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$|^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/u;
@@ -29,18 +33,31 @@ function fenced(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
+/** The start of `text` that fits `limit` (never cut inside a character), and how much is left out. */
+function clip(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const isSplit = /[\uD800-\uDBFF]/u.test(text.charAt(limit - 1));
+  const kept = text.slice(0, isSplit ? limit - 1 : limit);
+  return `${kept}\n... (${String(text.length - kept.length)} more characters not shown)`;
+}
+
 function inputText(input: unknown): string {
+  const missing = missingInputOf(input);
+  if (missing !== undefined) return missingInputLines(missing).join("\n");
   // the core hands over JSON data: undefined is the only value with no JSON text
-  const text = input === undefined ? "" : JSON.stringify(input, null, 2);
-  return text.length > MAX_INPUT_LENGTH
-    ? `${text.slice(0, MAX_INPUT_LENGTH)}\n... (truncated)`
-    : text;
+  return input === undefined ? "" : JSON.stringify(input, null, 2);
 }
 
 /** The mentions the card notifies: only well-formed logins and `org/team` slugs, never a text taken as it came. */
 function mentionsOf(assignees: readonly string[] | undefined): string {
   const valid = (assignees ?? []).filter((one) => LOGIN.test(one));
-  return valid.length === 0 ? "" : `\n\ncc ${valid.map((one) => `@${one}`).join(" ")}`;
+  if (valid.length === 0) return "";
+  const left = valid.length - MAX_MENTIONS;
+  const more = left > 0 ? ` and ${String(left)} more` : "";
+  return `\n\ncc ${valid
+    .slice(0, MAX_MENTIONS)
+    .map((one) => `@${one}`)
+    .join(" ")}${more}`;
 }
 
 export const OPEN_STATUS = "Waiting for an answer.";
@@ -49,22 +66,32 @@ const INSTRUCTIONS =
   "\n\nReply with `/approve [reason]` or `/reject [reason]`, or answer in your own words. " +
   "With several open requests on this thread, name the one you answer: `/approve <id> [reason]`.\n";
 
+/** How to answer: with a command or in words; a missing input needs a value, so no command answers it. */
+function instructionsOf(input: unknown): string {
+  const missing = missingInputOf(input);
+  if (missing === undefined) return INSTRUCTIONS;
+  const { words, shape } = howToAnswer(missing);
+  return `\n\n${words}\n\n${fenced(inert(clip(shape, MAX_SHAPE_LENGTH)))}\n`;
+}
+
 /** The card AGBoss posts for a pause: its marker, what it asks, who it is for, and how to answer it. */
 export function renderCard(ask: CardAsk): string {
+  const { toolCall } = ask;
+  const summary = toolCall?.summary === undefined ? "" : `\nSummary: ${toolCall.summary}`;
   const tool =
-    ask.toolCall === undefined
+    toolCall === undefined
       ? ""
-      : `Tool: ${ask.toolCall.tool}${ask.toolCall.summary === undefined ? "" : `\nSummary: ${ask.toolCall.summary}`}\n\n`;
+      : `${clip(`Tool: ${toolCall.tool}${summary}`, MAX_TOOL_LENGTH)}\n\n`;
   const expires = ask.expiresAt === undefined ? "" : `\n\nExpires: ${ask.expiresAt.toISOString()}`;
   return [
     openingOf(ask.pauseId),
     "### AGBoss needs an answer",
     "",
-    fenced(inert(`${tool}${inputText(ask.input)}`)),
+    fenced(inert(`${tool}${clip(inputText(ask.input), MAX_INPUT_LENGTH)}`)),
     `${mentionsOf(ask.assignees)}${expires}`,
     "",
     `**Status:** ${regionOf("status", OPEN_STATUS)}`,
-    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", INSTRUCTIONS)}`,
+    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", instructionsOf(ask.input))}`,
     `Request id: \`${ask.pauseId}\``,
     "",
   ].join("\n");
