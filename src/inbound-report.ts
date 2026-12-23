@@ -14,12 +14,12 @@ interface Answered {
 
 /**
  * What became of a delivery, in the core's words for the inbound metric (#1612): the signature or the sender refused
- * (`unauthorized`), a replayed delivery (`duplicate`), a pause resumed (`accepted`), the webhook's own error
+ * (`unauthorized`), a replayed delivery (`duplicate`), an answer recorded (`accepted`), the webhook's own error
  * (`failed`); everything else — a ping, an event or a comment that answers nothing, a pause that is gone — is `ignored`.
  */
 export function inboundOutcomeOf({ status, result }: Answered): ChannelInboundOutcome {
   if (status >= 500) return "failed";
-  if (result === "resumed") return "accepted";
+  if (result === "recorded") return "accepted";
   if (result === "replayed") return "duplicate";
   if (status === 401 || status === 403) return "unauthorized";
   return "ignored";

@@ -16,7 +16,7 @@ export interface GitHubWebhookListenerOptions extends Omit<GitHubWebhookSettings
 export interface GitHubWebhookListener {
   /** `http.createServer(listener.handler)`. */
   readonly handler: (req: IncomingMessage, res: ServerResponse) => void;
-  /** Resolves once the deliveries in flight are handled: await it before closing the application. */
+  /** Resolves once the deliveries in flight are handled and their people told: await it before closing the application. */
   settled(): Promise<void>;
 }
 
@@ -56,7 +56,7 @@ export function githubWebhookListener(
       return { status: 404, result: "not-found" };
     if (req.method !== "POST") return { status: 405, result: "method-not-allowed" };
     const body = await readBody(req, limit);
-    if (body === undefined) return { status: 413, result: "too-large" };
+    if (body === undefined) return webhook.refuse({ status: 413, result: "too-large" });
     return webhook.handle({ headers: req.headers, body });
   };
 
@@ -77,6 +77,7 @@ export function githubWebhookListener(
     },
     settled: async () => {
       await Promise.allSettled([...inFlight]);
+      await webhook.settled();
     },
   };
 }

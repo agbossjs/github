@@ -9,6 +9,8 @@ import { FakeGitHub } from "./support/fake-github.js";
 import { post, serve } from "./support/http.js";
 import { RefundChannel } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeWriter } from "./support/fake-writer.js";
+import { queueing } from "./support/queueing.js";
 
 let fake: FakeGitHub;
 let app: FakeTransportApp;
@@ -18,7 +20,11 @@ let server: Awaited<ReturnType<typeof serve>>;
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
   app = new FakeTransportApp();
-  listener = githubWebhookListener(app, { secret: SECRET, clock: new VirtualClock() });
+  listener = githubWebhookListener(queueing(app), {
+    writer: new FakeWriter(),
+    secret: SECRET,
+    clock: new VirtualClock(),
+  });
   server = await serve(listener.handler);
 });
 afterEach(async () => {

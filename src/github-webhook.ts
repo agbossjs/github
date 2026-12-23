@@ -1,16 +1,15 @@
 import { Clock, type W3CTraceContext } from "@agboss/core";
-import { actorOf } from "./actor.js";
-import { readComment } from "./answer.js";
+import { CommentAnswerer } from "./comment-answerer.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
-import { isHeard } from "./eligibility.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
-import { pauseAbove, pauseById, type FoundPause, type LookupOptions } from "./pause-lookup.js";
-import { statusOfRefusal } from "./resume-status.js";
+import type { LookupOptions } from "./pause-lookup.js";
+import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
-import type { GitHubWebhookApp } from "./webhook-app.js";
-import { parseIssueCommentEvent, type IssueCommentEvent } from "./webhook-payload.js";
+import type { GitHubWritePort } from "./github-write-port.js";
+import { assertQueuesAnswers, type GitHubWebhookApp } from "./webhook-app.js";
+import { parseIssueCommentEvent } from "./webhook-payload.js";
 
 /** What the webhook did with a delivery: the HTTP status GitHub is answered with, and a word for the log. */
 export interface WebhookResult {
@@ -27,11 +26,16 @@ export interface WebhookRequest {
 export interface GitHubWebhookSettings extends LookupOptions {
   /** The secrets a signature may be made with: one, or two during a rotation. Never empty. */
   readonly secrets: readonly string[];
+  /** Comments on the thread when an answer is not taken, so that the person knows why: the application's `GitHubClient`. */
+  readonly writer: Pick<GitHubWritePort, "createComment">;
   readonly rules?: Partial<GitHubAnswerRules>;
   readonly clock?: Clock;
-  /** The name of the `@Channel` the inbound metric (#1612) is told of; default `"github"`. */
+  /**
+   * The name of the `@Channel` whose pauses this webhook answers: a comment answers no pause asked through another one.
+   * The inbound metric (#1612) is told of it too. Absent: a pause of any channel, and `"github"` for the metric.
+   */
   readonly channel?: string;
-  /** Told of an error that was the webhook's own (a 500): never carries a body or a header. */
+  /** Told of an error that was the webhook's own (a 500, or a comment to a person that could not be posted): never carries a body or a header. */
   readonly onError?: (error: unknown) => void;
 }
 
@@ -40,16 +44,24 @@ const LEDGER_AGE_MS = 24 * 60 * 60 * 1000;
 const LEDGER_SIZE = 10_000;
 
 const reply = (status: number, result: string): WebhookResult => ({ status, result });
+const REPLAYED = reply(200, "replayed");
+
+/** What a second copy of a delivery is told once the first has ended: a repeat, unless there is nothing to repeat. */
+const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ? first : REPLAYED);
 
 /**
  * The signed-webhook half of the channel: the delivery as GitHub sent it in, the pause answered (or the delivery
  * refused) out. Order matters and is fixed: the signature over the raw bytes first — nothing of an unsigned request is
- * read, remembered or answered but a 401 —, then the delivery id (a repeated one is refused, never handled twice), then the
- * event; a comment answers a pause only as the person GitHub says wrote it, and whether that person may is the core's.
+ * read, remembered or answered but a 401 —, then the delivery id (a repeated one is never handled twice), then the event. An answer is
+ * recorded with `app.enqueueResume` and a worker goes on with it: a 200 says that it is durable, or can never be taken.
+ * Built on an application that cannot queue an answer, it throws.
  */
 export class GitHubWebhook {
   readonly #ledger: DeliveryLedger;
-  readonly #rules: GitHubAnswerRules;
+  readonly #answerer: CommentAnswerer;
+  readonly #teller: PersonTeller;
+  /** The deliveries being handled: a second copy of one ends as the first does. */
+  readonly #running = new Map<string, Promise<WebhookResult>>();
   readonly #clock: Clock;
 
   constructor(
@@ -58,12 +70,15 @@ export class GitHubWebhook {
   ) {
     if (settings.secrets.length === 0 || settings.secrets.some((one) => one === ""))
       throw new TypeError("the GitHub webhook needs a non-empty secret");
+    assertQueuesAnswers(app);
     const clock = settings.clock ?? app.resolve?.(Clock);
     if (clock === undefined)
       throw new TypeError("the GitHub webhook needs the application's Clock");
     this.#clock = clock;
     this.#ledger = new DeliveryLedger(clock, LEDGER_AGE_MS, LEDGER_SIZE);
-    this.#rules = answerRulesOf(settings.rules);
+    this.#teller = new PersonTeller(settings.writer, (error) => settings.onError?.(error));
+    const rules = answerRulesOf(settings.rules);
+    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller);
   }
 
   /** Handles one delivery and tells the inbound metric of it once (#1612), whatever came of it. */
@@ -74,7 +89,7 @@ export class GitHubWebhook {
       answered = await this.#handle(request);
       return answered;
     } finally {
-      reportInbound(this.app, this.#clock, this.settings.channel ?? "github", startedAt, answered);
+      this.#report(startedAt, answered);
     }
   }
 
@@ -91,13 +106,26 @@ export class GitHubWebhook {
     const delivery = headerOf(request.headers, "x-github-delivery");
     if (delivery === undefined || delivery === "" || delivery.length > 128)
       return reply(400, "no-delivery-id");
-    if (this.#ledger.claim(delivery) === DeliveryVerdict.Duplicate) return reply(409, "replayed");
+    const running = this.#running.get(delivery);
+    if (running !== undefined) return repeatOf(await running);
+    if (this.#ledger.claim(delivery) === DeliveryVerdict.Duplicate) return REPLAYED;
+    const work = this.#once(delivery, request, body).finally(() => this.#running.delete(delivery));
+    this.#running.set(delivery, work);
+    return work;
+  }
+
+  /** Handles a delivery claimed in the ledger; given back when it failed, so a redelivery runs again. */
+  async #once(
+    delivery: string,
+    { headers }: WebhookRequest,
+    body: Uint8Array,
+  ): Promise<WebhookResult> {
     let outcome = reply(500, "failed");
     try {
       outcome = await this.#process(
-        headerOf(request.headers, "x-github-event"),
+        headerOf(headers, "x-github-event"),
         body,
-        traceContextOf(request.headers),
+        traceContextOf(headers),
       );
     } catch (error) {
       this.settings.onError?.(error);
@@ -106,6 +134,21 @@ export class GitHubWebhook {
       else this.#ledger.keep(delivery);
     }
     return outcome;
+  }
+
+  /** Resolves once every person told so far has been: await it, after the deliveries, before closing the application. */
+  settled(): Promise<void> {
+    return this.#teller.settled();
+  }
+
+  /** Tells the metric of a delivery refused before its body was read; gives the refusal back. */
+  refuse(result: WebhookResult): WebhookResult {
+    this.#report(this.#clock.monotonicNow(), result);
+    return result;
+  }
+
+  #report(startedAt: number, answered: WebhookResult): void {
+    reportInbound(this.app, this.#clock, this.settings.channel ?? "github", startedAt, answered);
   }
 
   async #process(
@@ -123,60 +166,8 @@ export class GitHubWebhook {
     }
     const parsed = parseIssueCommentEvent(payload);
     if (parsed === undefined) return reply(400, "malformed");
-    return parsed.action === "created"
-      ? this.#answer(parsed, traceContext)
-      : reply(202, "ignored-action");
-  }
-
-  async #answer(
-    parsed: IssueCommentEvent,
-    traceContext: W3CTraceContext | undefined,
-  ): Promise<WebhookResult> {
-    const read = readComment(parsed.comment, this.#rules);
-    if (read === undefined) return reply(202, "no-answer");
-    // the actor is the sender GitHub names; a comment whose author is anyone else is refused, not trusted
-    const { sender } = parsed;
-    const isSame =
-      sender.login === parsed.comment.login && sender.type === parsed.comment.authorType;
-    if (!isSame) return reply(403, "sender-mismatch");
-    if (!isHeard(parsed.comment, this.#rules))
-      return read.answer.kind === "decision" ? reply(403, "refused") : reply(202, "not-heard");
-    const found = await this.#locate(parsed.issue, parsed.comment.id, read.pauseId);
-    if (found === undefined) return reply(read.pauseId === undefined ? 202 : 404, "no-pause");
-    return this.#resume(found, read.answer, actorOf(parsed.sender.login), traceContext);
-  }
-
-  #locate(
-    issue: Parameters<typeof pauseById>[2]["issue"],
-    commentId: number,
-    pauseId: string | undefined,
-  ): Promise<FoundPause | undefined> {
-    return pauseId === undefined
-      ? pauseAbove(this.app, this.settings, { issue, commentId })
-      : pauseById(this.app, this.settings, { issue, pauseId, commentId });
-  }
-
-  async #resume(
-    found: FoundPause,
-    answer: NonNullable<ReturnType<typeof readComment>>["answer"],
-    actor: ReturnType<typeof actorOf>,
-    traceContext: W3CTraceContext | undefined,
-  ): Promise<WebhookResult> {
-    const request =
-      answer.kind === "decision"
-        ? { pauseId: found.pauseId, decision: answer.decision }
-        : { pauseId: found.pauseId, reply: answer.reply };
-    try {
-      await this.app.resume(request, {
-        tenantId: found.tenantId,
-        actor,
-        ...(traceContext === undefined ? {} : { traceContext }),
-      });
-      return reply(200, "resumed");
-    } catch (error) {
-      const refusal = statusOfRefusal(error);
-      if (refusal === undefined) throw error;
-      return refusal;
-    }
+    if (parsed.action !== "created") return reply(202, "ignored-action");
+    const { status, result } = await this.#answerer.answer(parsed, traceContext);
+    return reply(status, result);
   }
 }

@@ -1,0 +1,266 @@
+import { PauseClosedReason, PauseError, PauseStatus, ValidationError } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
+import { beforeEach, describe, expect, it } from "vitest";
+import { renderCard } from "../src/card.js";
+import {
+  GitHubWebhook,
+  githubWebhookListener,
+  type GitHubWebhookApp,
+  type GitHubWebhookSettings,
+} from "../src/index.js";
+import { OTHER, PAUSE } from "./support/asks.js";
+import { FakeApp } from "./support/fake-app.js";
+import { FakeWriter } from "./support/fake-writer.js";
+import { post, serve } from "./support/http.js";
+import { THREAD } from "./support/target.js";
+import { commentPayload, SECRET, signed, type CommentPayload } from "./support/webhook.js";
+
+const CARD = "acme/ledger#7:comment:1500";
+const NOTE = "<!-- agboss-note -->\n@alice ";
+
+let app: FakeApp;
+let writer: FakeWriter;
+let errors: unknown[];
+let webhook: GitHubWebhook;
+
+const build = (extra: Partial<GitHubWebhookSettings> = {}): GitHubWebhook =>
+  new GitHubWebhook(app, {
+    secrets: [SECRET],
+    clock: new VirtualClock(),
+    writer,
+    onError: (error) => errors.push(error),
+    ...extra,
+  });
+const send = (over: CommentPayload = {}, to = webhook) => to.handle(signed(commentPayload(over)));
+/** What people were told, once it was all said. */
+const told = async () => {
+  await webhook.settled();
+  return writer.said.map((one) => one.body);
+};
+const deferred = () => {
+  let release: () => void = () => undefined;
+  const until = new Promise<void>((resolve) => (release = resolve));
+  return { until, release };
+};
+
+beforeEach(() => {
+  app = new FakeApp();
+  writer = new FakeWriter();
+  errors = [];
+  app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD, channel: "refunds" });
+  webhook = build();
+});
+
+describe("the application the webhook starts on", () => {
+  it("must queue answers: one that only resumes is refused, by the listener too", () => {
+    const old = { listPauses: () => Promise.resolve({ items: [] }), resume: () => undefined };
+    const bad = old as Partial<GitHubWebhookApp> as GitHubWebhookApp;
+    const clock = new VirtualClock();
+    expect(() => new GitHubWebhook(bad, { secrets: [SECRET], clock, writer })).toThrow(
+      "needs app.enqueueResume (@agboss/core 0.1.4 or newer)",
+    );
+    expect(() => githubWebhookListener(bad, { secret: SECRET, clock, writer })).toThrow(TypeError);
+  });
+});
+
+const closed = { pauseId: PAUSE, tenantId: "t1", reason: PauseClosedReason.Answered };
+const GONE = "This request is already answered or closed.";
+const UNFIT = "This request does not take that answer.";
+
+describe("a refusal that no redelivery can mend is acknowledged, and the person is told why", () => {
+  it.each([
+    ["Closed", new PauseError.Closed(closed), 200, "closed", GONE],
+    ["NotPaused", new PauseError.NotPaused({ message: "x" }), 200, "closed", GONE],
+    ["UnknownPause", new PauseError.UnknownPause({ message: "x" }), 200, "closed", GONE],
+    [
+      "UninterpretableReply",
+      new PauseError.UninterpretableReply({ message: "x" }),
+      200,
+      "uninterpretable",
+      "I could not read that as an answer.",
+    ],
+    [
+      "ChannelInterpreterMissing",
+      new PauseError.ChannelInterpreterMissing({ message: "x" }),
+      200,
+      "not-taken",
+      UNFIT,
+    ],
+    [
+      "DtoInvalid",
+      new ValidationError.DtoInvalid({ message: "x", dto: "D", issues: [] }),
+      200,
+      "not-taken",
+      UNFIT,
+    ],
+    [
+      "PermissionDenied",
+      new PauseError.PermissionDenied({ message: "x" }),
+      403,
+      "refused",
+      "You may not answer this request.",
+    ],
+    [
+      "WrongRespondent",
+      new PauseError.WrongRespondent({ message: "x" }),
+      403,
+      "refused",
+      "You may not answer this request.",
+    ],
+  ])("%s", async (_name, failure, status, result, text) => {
+    app.failures.push(failure);
+    expect(await send()).toStrictEqual({ status, result });
+    expect(await told()).toStrictEqual([`${NOTE}${text}`]);
+    expect(writer.said[0]?.issue).toStrictEqual(THREAD);
+    expect(errors).toStrictEqual([]);
+  });
+
+  it("a command that names a closed pause of its thread is told so, and nothing is recorded", async () => {
+    app.pauses.push({
+      pauseId: OTHER,
+      tenantId: "t1",
+      externalRef: CARD,
+      status: PauseStatus.Resolved,
+    });
+    expect((await send({ body: `/approve ${OTHER}` })).result).toBe("closed");
+    expect(await told()).toStrictEqual([`${NOTE}${GONE}`]);
+    expect(app.resumes).toStrictEqual([]);
+  });
+
+  it("says nothing for an answer that was recorded, a pause of nobody's, or a person not heard", async () => {
+    await send();
+    await send({ body: `/approve ${"1".repeat(32)}` });
+    await send({ issue: 9 });
+    await send({ association: "NONE" });
+    expect(await told()).toStrictEqual([]);
+  });
+
+  it("a comment that cannot be posted is told to onError and changes nothing", async () => {
+    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    writer.failures.push(new Error("rate limit"));
+    expect((await send()).status).toBe(200);
+    await webhook.settled();
+    expect(errors).toStrictEqual([new Error("rate limit")]);
+  });
+
+  it("does not hold the delivery until the comment is posted; settled() waits for it", async () => {
+    const { until, release } = deferred();
+    writer.createComment = () => until.then(() => ({ id: 1 }));
+    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    expect((await send()).status).toBe(200);
+    let isSettled = false;
+    const settled = webhook.settled().then(() => (isSettled = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(isSettled).toBe(false);
+    release();
+    await settled;
+  });
+});
+
+describe("an answer that could not be recorded", () => {
+  it("is a 500, and the person is asked to comment again, for GitHub does not send it again by itself", async () => {
+    app.failures.push(new Error("store down"));
+    expect((await send()).status).toBe(500);
+    expect(await told()).toStrictEqual([
+      `${NOTE}Your answer was not recorded. Please comment again.`,
+    ]);
+  });
+
+  it("a comment whose pause could not be looked up is a 500 and told nothing: it may be for nobody", async () => {
+    app.listPauses = () => Promise.reject(new Error("store down"));
+    expect((await send({ body: "nice weather" })).status).toBe(500);
+    expect(await told()).toStrictEqual([]);
+  });
+
+  it("fails a second copy of the delivery in flight too, and the next one is handled", async () => {
+    const { until, release } = deferred();
+    const record = app.enqueueResume.bind(app);
+    app.enqueueResume = async (request, options) => {
+      await until;
+      return record(request, options);
+    };
+    app.failures.push(new Error("store down"));
+    const request = signed(commentPayload(), { id: "d1" });
+    const both = [webhook.handle(request), webhook.handle(request)];
+    release();
+    expect((await Promise.all(both)).map((one) => one.status)).toStrictEqual([500, 500]);
+    expect((await webhook.handle(request)).result).toBe("recorded");
+  });
+});
+
+describe("two channels and two tenants on one thread", () => {
+  beforeEach(() => {
+    app.pauses.push({
+      pauseId: OTHER,
+      tenantId: "t2",
+      externalRef: "acme/ledger#7:comment:1800",
+      channel: "payouts",
+    });
+  });
+
+  it.each([false, true])(
+    "each webhook answers only its channel's pause, by position and by name (a listing that does not filter: %s)",
+    async (isSloppy) => {
+      app.isSloppy = isSloppy;
+      const refunds = build({ channel: "refunds" });
+      expect((await send({ body: `/approve ${OTHER}` }, refunds)).result).toBe("no-pause");
+      await send({}, refunds);
+      await send({}, build({ channel: "payouts" }));
+      expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
+        [PAUSE, "t1"],
+        [OTHER, "t2"],
+      ]);
+    },
+  );
+
+  it("answers none when two open pauses claim the newest card", async () => {
+    app.pauses.push({
+      pauseId: "8".repeat(32),
+      tenantId: "t8",
+      externalRef: "acme/ledger#7:comment:1800",
+    });
+    expect((await send()).result).toBe("no-pause");
+    expect(app.resumes).toStrictEqual([]);
+  });
+
+  it("answers none when the open pauses are too many to read: the newest card may be among the rest", async () => {
+    app.pageSize = 1;
+    for (let i = 0; i < 20; i += 1)
+      app.pauses.push({ pauseId: String(i).padStart(32, "7"), tenantId: "t1" });
+    expect((await send()).result).toBe("no-pause");
+    expect((await send({ body: `/approve ${PAUSE}` })).result).toBe("recorded");
+  });
+});
+
+describe("the channel's own comments, written with a personal token, come back as a person's", () => {
+  it.each([
+    ["a card", renderCard({ pauseId: OTHER, input: { amount: 1 } })],
+    ["a word to a person", `${NOTE}I could not read that as an answer.`],
+  ])("%s answers no pause above it", async (_name, body) => {
+    expect((await send({ body })).result).toBe("no-answer");
+    expect(app.resumes).toStrictEqual([]);
+    expect(await told()).toStrictEqual([]);
+  });
+});
+
+describe("the listener", () => {
+  it("settles once the people have been told", async () => {
+    const { until, release } = deferred();
+    writer.createComment = () => until.then(() => ({ id: 1 }));
+    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    const clock = new VirtualClock();
+    const listener = githubWebhookListener(app, { secret: SECRET, clock, writer });
+    const server = await serve(listener.handler);
+    try {
+      expect((await post(server.url, signed(commentPayload()))).status).toBe(200);
+      let isSettled = false;
+      const settled = listener.settled().then(() => (isSettled = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(isSettled).toBe(false);
+      release();
+      await settled;
+    } finally {
+      await server.stop();
+    }
+  });
+});

@@ -16,6 +16,12 @@ export const isPauseId = (text: string): boolean => PAUSE_ID.test(text);
 
 export const openingOf = (pauseId: string): string => `<!-- agboss-pause:${pauseId} -->`;
 
+/** What a comment to a person opens with. */
+export const NOTE_OPENING = "<!-- agboss-note -->";
+
+/** Whether the channel wrote this comment: with a personal token GitHub names a person as its author, and it still answers nothing. */
+export const isOwnComment = (body: string): boolean => body.startsWith("<!-- agboss-");
+
 /** The pause a card opens with its marker; `undefined` for a body that is no card (the marker must be the very first thing). */
 export function pauseIdOfCard(body: string): string | undefined {
   return OPENING.exec(body)?.[1];

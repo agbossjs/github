@@ -109,30 +109,34 @@ A pause is answered through one of two modes, and both read a comment with the s
 ```ts
 import { createServer } from "node:http";
 import { createApp } from "@agboss/core";
-import { githubWebhookListener } from "@agboss/github";
+import { GitHubWritePort, githubWebhookListener } from "@agboss/github";
 import { RefundApplication } from "./refund-application.js"; // your @Application
 
 const app = await createApp(RefundApplication);
 const listener = githubWebhookListener(app, {
   secret: process.env.GITHUB_WEBHOOK_SECRET ?? "", // a string or a secret, or a list of two while it is rotated; empty is refused
+  writer: app.resolve(GitHubWritePort), // comments on the thread when an answer is not taken
+  channel: "refund-github-channel", // the @Channel name: only pauses asked through it are answered
   base: "/hooks/github", // the one path it serves; default: any
 });
 createServer(listener.handler).listen(8080);
 // on shutdown: await listener.settled() before closing the application
 ```
 
-| Answer to GitHub | Meaning                                                                                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200`            | `resumed` (the pause was answered) or `pong` (a `ping` event)                                                                                           |
-| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, no open pause for it |
-| `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                    |
-| `401`            | the signature is missing or wrong                                                                                                                       |
-| `403`            | the payload's `sender` is not the comment's author, a command comes from a commenter the rules do not hear, or the core refused the answer              |
-| `404`            | the command names a pause that is not on this thread above the comment                                                                                  |
-| `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                              |
-| `409`            | a repeated delivery id, or the pause is already closed                                                                                                  |
-| `422`            | the core could not interpret a free-text reply                                                                                                          |
-| `500`            | the webhook's own failure; `onError` is told, and the delivery id is given back so GitHub's redelivery can run                                          |
+| Answer to GitHub | Meaning                                                                                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`            | `recorded` (the answer is durable), `pong` (a `ping` event), `replayed` (a repeated delivery id), or an answer that can never be taken: `closed`, `uninterpretable`, `not-taken` |
+| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, no open pause for it                          |
+| `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                                             |
+| `401`            | the signature is missing or wrong                                                                                                                                                |
+| `403`            | the payload's `sender` is not the comment's author, a command comes from a commenter the rules do not hear, or the core refused the person                                       |
+| `404`            | another path than `base`                                                                                                                                                         |
+| `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                                                       |
+| `500`            | the answer could not be recorded; `onError` is told, and the delivery id is given back so that a redelivery can run                                                              |
+
+An answer is recorded with `app.enqueueResume`, and GitHub is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so an `Ingress` instance can take answers. The listener throws at its start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
+
+A person whose answer is not taken is told why in a comment on the thread: the request is closed, they may not answer it, the text cannot be read, or the pause does not take that answer. GitHub does not send a failed delivery again by itself, so a person whose answer could not be recorded is asked to comment again. On a busy thread set `rules: { acceptReplies: false }`, or every comment of a person the rules hear is read as an answer. The channel's own comments never are.
 
 A delivery id is claimed on arrival and remembered for 24 hours, up to 10,000 ids, as [`github-webhook.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/github-webhook.ts) defines (`LEDGER_AGE_MS`, `LEDGER_SIZE`).
 
@@ -151,7 +155,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Heard:** the author is a `User` (never a bot or an organisation) and its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, as `DEFAULT_ANSWERERS` lists.
 - **Never edited:** a comment whose `updated_at` differs from its `created_at` is ignored, because a changed command is not the command that was seen.
 - **Length:** a comment over 8,000 characters answers nothing (`MAX_COMMENT_LENGTH`).
-- **Which pause:** the newest card above the comment on the thread, or the pause a command names: `/approve <pauseId> reason`, with the id printed on the card.
+- **Which pause:** the newest open card above the comment on the thread (none when two pauses claim it), or the pause a command names: `/approve <pauseId> reason`, with the id printed on the card.
 - **Decision:** `rules.decide` maps a command to the target's output; the default is `{ approved, reason? }`, which fits a `@ToolApproval`. Override `answerRules()` on the channel, and pass `rules` to the listener, to map `/approve` onto another target or to narrow who is heard.
 
 ## How does the card stay true?
@@ -171,7 +175,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 
 - **Comments per thread:** a listing reads fewer than 1,000 comments (`MAX_PAGES` of 10 times `PAGE_SIZE` of 100 in [`comment-pages.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/comment-pages.ts)); a thread with more fails closed with `GitHubApiError`.
 - **Replays across instances:** delivery ids are remembered in memory, per instance; across instances the core's one-answer-per-pause rule is the guard.
-- **Open pauses per lookup:** a comment with no pause id is matched against at most 20 pages of 100 open pauses (`MAX_PAGES`, `PAGE_LIMIT` in [`pause-lookup.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/pause-lookup.ts)).
+- **Open pauses per lookup:** a comment with no pause id is matched against at most 20 pages of 100 open pauses, and answers nothing when there are more, unless it names its pause (`MAX_PAGES`, `PAGE_LIMIT` in [`pause-lookup.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/pause-lookup.ts)).
 - **Rate limits:** a wait of up to 10 seconds is sat out on the application's clock, at most twice; a longer one is thrown as `GitHubApiError` with its delay for the caller's backoff. Each call has a 30-second deadline.
 - **Events:** only `issue_comment` is read; Pull Request review events and review comments are not.
 

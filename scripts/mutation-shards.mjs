@@ -6,12 +6,22 @@ const SHARDS = {
   // the webhook's signature check, its replay ledger and the rules every delivery passes
   signature: {
     timeoutMS: 60_000,
-    mutate: ["src/signature.ts", "src/delivery-ledger.ts", "src/eligibility.ts", "src/answer.ts"],
+    mutate: [
+      "src/signature.ts",
+      "src/delivery-ledger.ts",
+      "src/eligibility.ts",
+      "src/answer.ts",
+      "src/comment-answerer.ts",
+      "src/answer-refusal.ts",
+      "src/person-teller.ts",
+      "src/webhook-app.ts",
+    ],
     tests: [
       "tests/signature.test.ts",
       "tests/delivery-ledger.test.ts",
       "tests/answer.test.ts",
       "tests/webhook.test.ts",
+      "tests/webhook-answers.test.ts",
     ],
   },
   // which pause a comment answers, and the poll's cursor, rotation and idempotence
@@ -35,6 +45,7 @@ const SHARDS = {
       "tests/hold-missing-input.test.ts",
       "tests/payload.test.ts",
       "tests/webhook.test.ts",
+      "tests/webhook-answers.test.ts",
       "tests/channel.test.ts",
     ],
   },

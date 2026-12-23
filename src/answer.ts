@@ -1,5 +1,5 @@
 import type { GitHubAnswerRules, GitHubCommand } from "./answer-rules.js";
-import { isPauseId } from "./marker.js";
+import { isOwnComment, isPauseId } from "./marker.js";
 import type { GitHubComment } from "./github-comment.js";
 
 /** A comment longer than this answers nothing: a command is a line, a reply a few sentences. */
@@ -35,7 +35,7 @@ function commandOf(
 }
 
 /**
- * What a comment says, or `undefined` when it answers nothing: too long, blank, or free text where replies are not
+ * What a comment says, or `undefined` when it answers nothing: too long, blank, a comment of the channel itself, or free text where replies are not
  * accepted. A command's decision is `rules.decide`'s; any other text is a reply as the person wrote it.
  */
 export function readComment(
@@ -43,7 +43,8 @@ export function readComment(
   rules: GitHubAnswerRules,
 ): ReadComment | undefined {
   const { body } = comment;
-  if (body.length > MAX_COMMENT_LENGTH || body.trim() === "") return undefined;
+  if (body.length > MAX_COMMENT_LENGTH || body.trim() === "" || isOwnComment(body))
+    return undefined;
   const read = commandOf(body);
   if (read !== undefined)
     return {

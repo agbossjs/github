@@ -15,6 +15,7 @@ import { FakeApp } from "./support/fake-app.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { THREAD } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeWriter } from "./support/fake-writer.js";
 
 // #1571: the hold policy's ask for a node's missing required input — a pause of the built-in HoldMissingInputTask
 // that a person answers with the value, in words, on the issue the application chose for it
@@ -99,14 +100,18 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     });
   });
 
-  it("takes it by webhook: the pause is resumed with the reply, as the verified sender", async () => {
+  it("takes it by webhook: the reply is recorded for the pause, as the verified sender", async () => {
     const app = new FakeApp();
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
-    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock: new VirtualClock() });
+    const webhook = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      secrets: [SECRET],
+      clock: new VirtualClock(),
+    });
     const result = await webhook.handle(
       signed(commentPayload({ body: "amount 12, currency EUR", login: "alice" })),
     );
-    expect(result).toStrictEqual({ status: 200, result: "resumed" });
+    expect(result).toStrictEqual({ status: 200, result: "recorded" });
     expect(app.resumes).toHaveLength(1);
     expect(app.resumes[0]?.request).toStrictEqual({
       pauseId: PAUSE,
@@ -115,14 +120,18 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     expect(app.resumes[0]?.options).toStrictEqual({ tenantId: "t1", actor: { id: "alice" } });
   });
 
-  it("an uninterpretable reply leaves the pause pending: the core's refusal is a 422, not a failure", async () => {
+  it("an uninterpretable reply leaves the pause pending: the core's refusal is acknowledged, not a failure", async () => {
     const { PauseError } = await import("@agboss/core");
     const app = new FakeApp();
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
     app.failures.push(new PauseError.UninterpretableReply("no value"));
-    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock: new VirtualClock() });
+    const webhook = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      secrets: [SECRET],
+      clock: new VirtualClock(),
+    });
     expect(
       await webhook.handle(signed(commentPayload({ body: "hm, let me think" }))),
-    ).toStrictEqual({ status: 422, result: "uninterpretable" });
+    ).toStrictEqual({ status: 200, result: "uninterpretable" });
   });
 });
