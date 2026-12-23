@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import type { GitHubComment } from "../src/github-comment.js";
-import { candidatesOf, offeredOf } from "../src/poll-candidates.js";
+import { candidateIdOf, candidatesOf, offeredOf } from "../src/poll-candidates.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 
 const at = "2026-01-05T09:00:00Z";
@@ -67,5 +67,36 @@ describe("the comments a poll may offer", () => {
       11, 12, 11, 12,
     ]);
     expect(offeredOf([], 1)).toBeUndefined();
+  });
+});
+
+describe("the candidates the core refused (#1569)", () => {
+  const comments = [
+    card(10, PAUSE),
+    comment(11, "mallory", "/approve"),
+    comment(12, "alice", "/reject"),
+    comment(13, "bob", "older words"),
+    comment(14, "carol", "newest words"),
+  ];
+  const idsWith = (refused: readonly string[]) =>
+    ids(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES, new Set(refused)));
+
+  it("name a comment by its id, as text", () => {
+    expect(candidateIdOf(comment(11, "mallory", "/approve"))).toBe("11");
+  });
+
+  it("are dropped, commands and replies alike, none given: all stay", () => {
+    expect(idsWith([])).toStrictEqual([11, 12, 14]);
+    expect(idsWith(["11"])).toStrictEqual([12, 14]);
+    expect(idsWith(["11", "12"])).toStrictEqual([14]);
+  });
+
+  it("let the newest reply left stand in when the newest was refused", () => {
+    expect(idsWith(["14"])).toStrictEqual([11, 12, 13]);
+    expect(idsWith(["13", "14", "11", "12"])).toStrictEqual([]);
+  });
+
+  it("an id that names no comment changes nothing", () => {
+    expect(idsWith(["999", "10"])).toStrictEqual([11, 12, 14]);
   });
 });
