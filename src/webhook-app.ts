@@ -10,9 +10,3 @@ export interface GitHubWebhookApp {
   /** Present on a real application: where the webhook finds the application's `Clock` when none is given. */
   resolve?(token: typeof Clock): Clock;
 }
-
-/** Fails the webhook's start on an application that cannot record an answer for a worker (a core before 0.1.4). */
-export function assertQueuesAnswers(app: Partial<GitHubWebhookApp>): void {
-  if (typeof app.enqueueResume !== "function")
-    throw new TypeError("the GitHub webhook needs app.enqueueResume (@agboss/core 0.1.4 or newer)");
-}

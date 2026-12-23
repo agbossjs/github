@@ -1,6 +1,6 @@
 import type { W3CTraceContext } from "@agboss/core";
 import { actorOf } from "./actor.js";
-import { CLOSED, refusalOf, type Verdict } from "./answer-refusal.js";
+import { refusalOf, type Verdict } from "./answer-refusal.js";
 import { readComment, type GitHubAnswer } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { isHeard } from "./eligibility.js";
@@ -36,9 +36,9 @@ export class CommentAnswerer {
     if (read === undefined) return verdict(202, "no-answer");
     // the actor is the sender GitHub names; a comment whose author is anyone else is refused, not trusted
     if (sender.login !== comment.login || sender.type !== comment.authorType)
-      return verdict(403, "sender-mismatch");
+      return verdict(202, "sender-mismatch");
     if (!isHeard(comment, this.rules))
-      return read.answer.kind === "decision" ? verdict(403, "refused") : verdict(202, "not-heard");
+      return read.answer.kind === "decision" ? verdict(202, "refused") : verdict(202, "not-heard");
     const at = { issue, commentId: comment.id };
     const { pauseId } = read;
     const found = await (pauseId === undefined
@@ -55,9 +55,7 @@ export class CommentAnswerer {
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
     try {
-      const told = found.isOpen
-        ? await this.#record(found, answer, person.login, traceContext)
-        : CLOSED;
+      const told = await this.#record(found, answer, person.login, traceContext);
       if (told.text !== undefined) this.teller.tell(person, told.text);
       return told;
     } catch (error) {

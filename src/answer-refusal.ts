@@ -1,4 +1,9 @@
-import { PauseError, ValidationError } from "@agboss/core";
+import { PauseClosedReason } from "@agboss/core";
+import {
+  channelRefusalOf,
+  ChannelRefusalReason,
+  type ChannelRefusal,
+} from "@agboss/core/channel-transport";
 import { fenced } from "./fence.js";
 
 /** What became of an answer, and what the person is told of it (nothing: the card says it). */
@@ -8,47 +13,39 @@ export interface Verdict {
   readonly text?: string;
 }
 
-export const CLOSED: Verdict = {
-  status: 200,
-  result: "closed",
-  text: "This request is already answered or closed.",
-};
-/** A 4xx is what the core's transport contract asks for here; GitHub does not send a refused delivery again. */
-const REFUSED: Verdict = {
-  status: 403,
-  result: "refused",
-  text: "You may not answer this request.",
-};
-const UNREAD = {
-  status: 200,
-  result: "uninterpretable",
-  text: "I could not read that as an answer.",
-} satisfies Verdict;
-const UNFIT: Verdict = {
-  status: 200,
-  result: "not-taken",
-  text: "This request does not take that answer.",
+/** The word of each refusal, for the log and the metric. All are acknowledged: a redelivery would change none. */
+const RESULT: Readonly<Record<ChannelRefusalReason, string>> = {
+  [ChannelRefusalReason.Closed]: "closed",
+  [ChannelRefusalReason.UnknownPause]: "closed",
+  [ChannelRefusalReason.WrongPerson]: "refused",
+  [ChannelRefusalReason.InvalidValue]: "not-taken",
+  [ChannelRefusalReason.NotUnderstood]: "uninterpretable",
+  [ChannelRefusalReason.OnHold]: "on-hold",
+  [ChannelRefusalReason.LimitReached]: "limit-reached",
 };
 
-const REFUSALS = [
-  [PauseError.Closed, CLOSED],
-  [PauseError.NotPaused, CLOSED],
-  [PauseError.UnknownPause, CLOSED],
-  [PauseError.PermissionDenied, REFUSED],
-  [PauseError.WrongRespondent, REFUSED],
-  [PauseError.ChannelInterpreterMissing, UNFIT],
-  [ValidationError.DtoInvalid, UNFIT],
-] as const;
+/** What the person is told of each refusal the core gives for good. */
+const TEXT: Readonly<Record<ChannelRefusalReason, string>> = {
+  [ChannelRefusalReason.Closed]: "This request is closed.",
+  [ChannelRefusalReason.UnknownPause]: "This request is closed.",
+  [ChannelRefusalReason.WrongPerson]: "You may not answer this request.",
+  [ChannelRefusalReason.InvalidValue]: "This request does not take that answer.",
+  [ChannelRefusalReason.NotUnderstood]: "I could not read that as an answer.",
+  [ChannelRefusalReason.OnHold]: "This request is on hold. Please answer again later.",
+  [ChannelRefusalReason.LimitReached]:
+    "Your answer was not recorded: this run has reached one of its limits.",
+};
 
-/** A reply nobody could read, with what the pause waits for when the core knows it (names of the code, never a value). */
-function unreadOf({ expected }: PauseError.UninterpretableReply): Verdict {
+function textOf({ reason, closedAs, expected }: ChannelRefusal): string {
+  // the vendor's or the person's repeat of an answer that was recorded: it is done, it did not fail
+  if (closedAs === PauseClosedReason.Answered) return "This request is already answered.";
   return expected === undefined
-    ? UNREAD
-    : { ...UNREAD, text: `${UNREAD.text} Please write:\n\n${fenced(expected)}` };
+    ? TEXT[reason]
+    : `${TEXT[reason]} Please write:\n\n${fenced(expected)}`;
 }
 
 /** The core's refusal of an answer that no redelivery can mend; `undefined` for a failure that one may (a 500). */
 export function refusalOf(error: unknown): Verdict | undefined {
-  if (error instanceof PauseError.UninterpretableReply) return unreadOf(error);
-  return REFUSALS.find(([kind]) => error instanceof kind)?.[1];
+  const refusal = channelRefusalOf(error);
+  return refusal && { status: 200, result: RESULT[refusal.reason], text: textOf(refusal) };
 }

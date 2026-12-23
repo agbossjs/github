@@ -188,7 +188,7 @@ describe("a comment", () => {
 
   it("finds the pause by the id it names in one lookup, in every tenant", async () => {
     await send(commentPayload({ body: `/approve ${PAUSE}` }));
-    expect(app.queries[0]).toStrictEqual({ pauseId: PAUSE });
+    expect(app.queries[0]).toStrictEqual({ pauseId: PAUSE, channel: "github" });
     expect(app.resumes[0]?.options).toMatchObject({ tenantId: "t1" });
   });
 
@@ -272,7 +272,7 @@ describe("a comment", () => {
 });
 
 describe("who may answer", () => {
-  it("refuses a command of a stranger, a bot, an edited comment's author and an organisation with 403, resuming nothing", async () => {
+  it("refuses a command of a stranger, a bot, an edited comment's author and an organisation, resuming nothing", async () => {
     const refused = await Promise.all([
       send(commentPayload({ association: "NONE" })),
       send(commentPayload({ association: "CONTRIBUTOR" })),
@@ -280,7 +280,7 @@ describe("who may answer", () => {
       send(commentPayload({ type: "Organization" })),
       send(commentPayload({ isEdited: true })),
     ]);
-    expect(refused.map((one) => one.status)).toStrictEqual([403, 403, 403, 403, 403]);
+    expect(refused.map((one) => one.status)).toStrictEqual([202, 202, 202, 202, 202]);
     expect(app.resumes).toStrictEqual([]);
   });
 
@@ -292,10 +292,10 @@ describe("who may answer", () => {
     expect(app.resumes).toStrictEqual([]);
   });
 
-  it("leaves the pause open when the core refuses the person: 403, and the same person may not retry in the ledger's name", async () => {
+  it("leaves the pause open when the core refuses the person, and the same person may not retry in the ledger's name", async () => {
     app.failures.push(new PauseError.PermissionDenied({ message: "refused" }));
     expect(await send(commentPayload({ login: "mallory" }), { id: "m1" })).toStrictEqual({
-      status: 403,
+      status: 200,
       result: "refused",
     });
     expect((await send(commentPayload({ login: "alice" }), { id: "a1" })).status).toBe(200);
@@ -309,15 +309,15 @@ describe("what the core says", () => {
       200,
     ],
     [new PauseError.UnknownPause({ message: "x" }), 200],
-    [new PauseError.NotPaused({ message: "x" }), 200],
-    [new PauseError.PermissionDenied({ message: "x" }), 403],
-    [new PauseError.WrongRespondent({ message: "x" }), 403],
+    [new PauseError.NotPaused({ message: "x" }), 500],
+    [new PauseError.PermissionDenied({ message: "x" }), 200],
+    [new PauseError.WrongRespondent({ message: "x" }), 200],
     [new PauseError.UninterpretableReply({ message: "x" }), 200],
   ])("%# is answered %j", async (failure, status) => {
     app.failures.push(failure);
     const result = await send(commentPayload());
     expect(result.status).toBe(status);
-    expect(errors).toStrictEqual([]);
+    expect(errors).toHaveLength(status === 500 ? 1 : 0);
   });
 
   it("is a 500 for anything else, told to onError, with the delivery given back", async () => {
@@ -426,15 +426,15 @@ describe("the acting user", () => {
     expect(
       await send(commentPayload({ login: "alice", sender: { login: "mallory" } })),
     ).toStrictEqual({
-      status: 403,
+      status: 202,
       result: "sender-mismatch",
     });
     expect((await send(commentPayload({ sender: { login: "alice", type: "Bot" } }))).status).toBe(
-      403,
+      202,
     );
     expect(
       (await send(commentPayload({ login: "Alice", sender: { login: "alice" } }))).status,
-    ).toBe(403);
+    ).toBe(202);
     expect(app.resumes).toStrictEqual([]);
   });
 

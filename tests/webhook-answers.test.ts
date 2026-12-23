@@ -1,5 +1,13 @@
-import { PauseClosedReason, PauseError, PauseStatus, ValidationError } from "@agboss/core";
+import {
+  ConfigError,
+  ExecutionError,
+  PauseClosedReason,
+  PauseError,
+  PauseStatus,
+  ValidationError,
+} from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderCard } from "../src/card.js";
 import type { GitHubWebhookSettings } from "../src/github-webhook.js";
@@ -13,6 +21,13 @@ import { commentPayload, SECRET, signed, type CommentPayload } from "./support/w
 
 const CARD = "acme/ledger#7:comment:1500";
 const NOTE = "<!-- agboss-note -->\n@alice ";
+
+const SETTINGS = {
+  secrets: [SECRET],
+  clock: new VirtualClock(),
+  writer: new FakeWriter(),
+  channel: "refunds",
+};
 
 let app: FakeApp;
 let writer: FakeWriter;
@@ -49,27 +64,48 @@ beforeEach(() => {
 });
 
 describe("the application the webhook starts on", () => {
-  it("must queue answers: one that only resumes is refused, by the listener too", () => {
-    const old = { resume: () => undefined };
-    const bad = old as Partial<GitHubWebhookApp> as GitHubWebhookApp;
-    const clock = new VirtualClock();
-    expect(() => new GitHubWebhook(bad, { secrets: [SECRET], clock, writer })).toThrow(
-      "needs app.enqueueResume (@agboss/core 0.1.4 or newer)",
-    );
-    expect(() =>
-      githubWebhookListener(bad, { secret: SECRET, clock, writer, channel: "refunds" }),
-    ).toThrow(TypeError);
+  it.each([
+    ["the webhook", (one: GitHubWebhookApp) => new GitHubWebhook(one, SETTINGS)],
+    [
+      "the listener",
+      (one: GitHubWebhookApp) => githubWebhookListener(one, { ...SETTINGS, secret: SECRET }),
+    ],
+  ])("%s refuses one whose recorded answers nobody continues, and a wrapper", (_name, start) => {
+    const idle = new FakeTransportApp(undefined, { unansweredWhy: "no worker shares its stores" });
+    expect(() => start(idle)).toThrow(ConfigError.Option);
+    const wrapper = { enqueueResume: idle.enqueueResume.bind(idle) };
+    expect(() => start(wrapper)).toThrow("not an application instance");
   });
 });
 
-const closed = { pauseId: PAUSE, tenantId: "t1", reason: PauseClosedReason.Answered };
-const GONE = "This request is already answered or closed.";
+const closed = { pauseId: PAUSE, tenantId: "t1" };
+const ANSWERED = "This request is already answered.";
+const GONE = "This request is closed.";
 const UNFIT = "This request does not take that answer.";
 
 describe("a refusal that no redelivery can mend is acknowledged, and the person is told why", () => {
   it.each([
-    ["Closed", new PauseError.Closed(closed), 200, "closed", GONE],
-    ["NotPaused", new PauseError.NotPaused({ message: "x" }), 200, "closed", GONE],
+    [
+      "Closed, for it was answered",
+      new PauseError.Closed({ ...closed, reason: PauseClosedReason.Answered }),
+      200,
+      "closed",
+      ANSWERED,
+    ],
+    [
+      "Closed, for it expired",
+      new PauseError.Closed({ ...closed, reason: PauseClosedReason.Expired }),
+      200,
+      "closed",
+      GONE,
+    ],
+    [
+      "Held",
+      new ExecutionError.Held({ message: "x" }),
+      200,
+      "on-hold",
+      "This request is on hold. Please answer again later.",
+    ],
     ["UnknownPause", new PauseError.UnknownPause({ message: "x" }), 200, "closed", GONE],
     [
       "UninterpretableReply",
@@ -93,8 +129,8 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       "ChannelInterpreterMissing",
       new PauseError.ChannelInterpreterMissing({ message: "x" }),
       200,
-      "not-taken",
-      UNFIT,
+      "uninterpretable",
+      "I could not read that as an answer.",
     ],
     [
       "DtoInvalid",
@@ -106,14 +142,14 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     [
       "PermissionDenied",
       new PauseError.PermissionDenied({ message: "x" }),
-      403,
+      200,
       "refused",
       "You may not answer this request.",
     ],
     [
       "WrongRespondent",
       new PauseError.WrongRespondent({ message: "x" }),
-      403,
+      200,
       "refused",
       "You may not answer this request.",
     ],
@@ -125,7 +161,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     expect(errors).toStrictEqual([]);
   });
 
-  it("a command that names a closed pause of its thread is told so, and nothing is recorded", async () => {
+  it("a command that names a closed pause of its thread is told so", async () => {
     app.pauses.push({
       pauseId: OTHER,
       tenantId: "t1",
@@ -134,8 +170,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       channel: "refunds",
     });
     expect((await send({ body: `/approve ${OTHER}` })).result).toBe("closed");
-    expect(await told()).toStrictEqual([`${NOTE}${GONE}`]);
-    expect(app.resumes).toStrictEqual([]);
+    expect(await told()).toStrictEqual([`${NOTE}${ANSWERED}`]);
   });
 
   it("says nothing for an answer that was recorded, a pause of nobody's, or a person not heard", async () => {
@@ -147,7 +182,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
   });
 
   it("a comment that cannot be posted is told to onError and changes nothing", async () => {
-    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    app.failures.push(new PauseError.UnknownPause({ message: "x" }));
     writer.failures.push(new Error("rate limit"));
     expect((await send()).status).toBe(200);
     await webhook.settled();
@@ -157,7 +192,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
   it("does not hold the delivery until the comment is posted; settled() waits for it", async () => {
     const { until, release } = deferred();
     writer.createComment = () => until.then(() => ({ id: 1 }));
-    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    app.failures.push(new PauseError.UnknownPause({ message: "x" }));
     expect((await send()).status).toBe(200);
     let isSettled = false;
     const settled = webhook.settled().then(() => (isSettled = true));
@@ -260,7 +295,7 @@ describe("the listener", () => {
   it("settles once the people have been told", async () => {
     const { until, release } = deferred();
     writer.createComment = () => until.then(() => ({ id: 1 }));
-    app.failures.push(new PauseError.NotPaused({ message: "x" }));
+    app.failures.push(new PauseError.UnknownPause({ message: "x" }));
     const clock = new VirtualClock();
     const listener = githubWebhookListener(app, {
       secret: SECRET,

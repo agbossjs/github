@@ -10,7 +10,6 @@ import { post, serve } from "./support/http.js";
 import { RefundChannel } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 import { FakeWriter } from "./support/fake-writer.js";
-import { queueing } from "./support/queueing.js";
 
 let fake: FakeGitHub;
 let app: FakeTransportApp;
@@ -20,7 +19,7 @@ let server: Awaited<ReturnType<typeof serve>>;
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
   app = new FakeTransportApp();
-  listener = githubWebhookListener(queueing(app), {
+  listener = githubWebhookListener(app, {
     writer: new FakeWriter(),
     channel: "refund-approval-channel",
     secret: SECRET,
@@ -44,7 +43,7 @@ describe("GitHub channel security", () => {
     // a tampered signature never reaches the application
     const forged = signed(commentPayload({ body: "/approve" }), { secret: "guess" });
     expect((await post(server.url, forged)).status).toBe(401);
-    expect(app.queries).toStrictEqual([]);
+    expect(app.lookups).toStrictEqual([]);
     expect(app.seen).toStrictEqual([]);
 
     // an unauthorized commenter: refused by the target's permitAnswer through the core, the pause stays open
@@ -52,7 +51,7 @@ describe("GitHub channel security", () => {
       server.url,
       signed(commentPayload({ login: "mallory", body: "/approve" })),
     );
-    expect(refused.status).toBe(403);
+    expect(refused.status).toBe(200);
     expect(app.recorded).toStrictEqual([]);
     expect(app.seen).toHaveLength(1);
 

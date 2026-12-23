@@ -16,7 +16,6 @@ import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 import { THREAD, type RefundTask } from "./support/target.js";
-import { queueing } from "./support/queueing.js";
 
 /** The contract's inputs name no repository: this channel asks on one fixed thread. */
 class ContractChannel extends GitHubChannel<RefundTask> {
@@ -46,7 +45,7 @@ channelTransportContract({
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
     const channel = new ContractChannel(client, client);
-    const webhook = new GitHubWebhook(queueing(app), {
+    const webhook = new GitHubWebhook(app, {
       writer: client,
       secrets: [SECRET],
       clock,

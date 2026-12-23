@@ -1,4 +1,5 @@
 import { Clock, type W3CTraceContext } from "@agboss/core";
+import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
 import { CommentAnswerer } from "./comment-answerer.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
@@ -8,7 +9,7 @@ import type { LookupOptions } from "./pause-lookup.js";
 import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
 import type { GitHubWritePort } from "./github-write-port.js";
-import { assertQueuesAnswers, type GitHubWebhookApp } from "./webhook-app.js";
+import type { GitHubWebhookApp } from "./webhook-app.js";
 import { parseIssueCommentEvent } from "./webhook-payload.js";
 
 /** What the webhook did with a delivery: the HTTP status GitHub is answered with, and a word for the log. */
@@ -54,7 +55,7 @@ const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ?
  * refused) out. Order matters and is fixed: the signature over the raw bytes first — nothing of an unsigned request is
  * read, remembered or answered but a 401 —, then the delivery id (a repeated one is never handled twice), then the event. An answer is
  * recorded with `app.enqueueResume` and a worker goes on with it: a 200 says that it is durable, or can never be taken.
- * Built on an application that cannot queue an answer, it throws.
+ * Built on an instance whose recorded answers nobody continues, it throws.
  */
 export class GitHubWebhook {
   readonly #ledger: DeliveryLedger;
@@ -70,7 +71,7 @@ export class GitHubWebhook {
   ) {
     if (settings.secrets.length === 0 || settings.secrets.some((one) => one === ""))
       throw new TypeError("the GitHub webhook needs a non-empty secret");
-    assertQueuesAnswers(app);
+    assertTakesChannelAnswers(app);
     const clock = settings.clock ?? app.resolve?.(Clock);
     if (clock === undefined)
       throw new TypeError("the GitHub webhook needs the application's Clock");

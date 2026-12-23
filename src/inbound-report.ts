@@ -12,6 +12,9 @@ interface Answered {
   readonly result: string;
 }
 
+/** The words of a delivery whose signature, sender or person is refused. */
+const UNAUTHORIZED = new Set(["unsigned", "sender-mismatch", "refused"]);
+
 /**
  * What became of a delivery, in the core's words for the inbound metric (#1612): the signature or the sender refused
  * (`unauthorized`), a replayed delivery (`duplicate`), an answer recorded (`accepted`), the webhook's own error
@@ -21,7 +24,7 @@ export function inboundOutcomeOf({ status, result }: Answered): ChannelInboundOu
   if (status >= 500) return "failed";
   if (result === "recorded") return "accepted";
   if (result === "replayed") return "duplicate";
-  if (status === 401 || status === 403) return "unauthorized";
+  if (UNAUTHORIZED.has(result)) return "unauthorized";
   return "ignored";
 }
 

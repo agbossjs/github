@@ -1,4 +1,3 @@
-import { PauseStatus } from "@agboss/core";
 import {
   findChannelPauses,
   type ChannelPause,
@@ -8,11 +7,10 @@ import { parseExternalRef } from "./external-ref.js";
 import { issueKeyOf, type GitHubIssueRef } from "./issue-ref.js";
 import type { GitHubWebhookApp } from "./webhook-app.js";
 
-/** The pause a comment answers: its id, its tenant, and whether it still waits for an answer. */
+/** The pause a comment answers: its id and its tenant. */
 export interface FoundPause {
   readonly pauseId: string;
   readonly tenantId: string;
-  readonly isOpen: boolean;
 }
 
 export interface LookupOptions {
@@ -34,8 +32,7 @@ function scopeOf(
 }
 
 /**
- * The pause a comment names by its id: one indexed lookup, which also says the pause's tenant and whether it is
- * closed. A pause asked through another channel, or whose card is on another thread or below the comment, is not found, and neither is one with no recorded card yet (fail closed).
+ * The pause a comment names by its id: one indexed lookup, which also says the pause's tenant; it is found when it is closed too, so that the core can say so. A pause asked through another channel, or whose card is on another thread or below the comment, is not found, and neither is one with no recorded card yet (fail closed).
  */
 export async function pauseById(
   app: GitHubWebhookApp,
@@ -44,6 +41,7 @@ export async function pauseById(
 ): Promise<FoundPause | undefined> {
   const page = await findChannelPauses(app, {
     ...scopeOf(options, request.issue),
+    channel: options.channel,
     pauseId: request.pauseId,
   });
   const found = page.items.find((one) => one.pauseId === request.pauseId);
@@ -56,10 +54,9 @@ export async function pauseById(
 const isOfChannel = (pause: ChannelPause, { channel }: LookupOptions): boolean =>
   pause.channel === channel;
 
-const foundPause = ({ pauseId, tenantId, status }: ChannelPause): FoundPause => ({
+const foundPause = ({ pauseId, tenantId }: ChannelPause): FoundPause => ({
   pauseId,
   tenantId,
-  isOpen: status === PauseStatus.Pending,
 });
 
 /** The card id a pause recorded, when its card is on the comment's thread (GitHub's names are case-insensitive, so is this) and above it. */

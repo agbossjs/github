@@ -1,4 +1,6 @@
 import {
+  PauseClosedReason,
+  PauseError,
   PauseKind,
   PauseStatus,
   type Page,
@@ -49,10 +51,21 @@ export class FakeApp implements GitHubWebhookApp, FakePauses {
 
   enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
     this.resumes.push({ request, options });
-    const failure = this.failures.shift();
+    const failure = this.failures.shift() ?? this.#closedOf(request);
     return failure === undefined
       ? Promise.resolve({})
       : Promise.reject(failure instanceof Error ? failure : new Error("scripted failure"));
+  }
+
+  #closedOf({ pauseId }: ResumeRequest): Error | undefined {
+    const pause = this.pauses.find((one) => one.pauseId === pauseId);
+    if (pause?.status === undefined || pause.status === PauseStatus.Pending) return undefined;
+    const { tenantId } = pause;
+    const reason =
+      pause.status === PauseStatus.Cancelled
+        ? PauseClosedReason.Cancelled
+        : PauseClosedReason.Answered;
+    return new PauseError.Closed({ pauseId: pause.pauseId, tenantId, reason });
   }
 
   /** As the core looks up: by its id whatever its status, else the open ones. */
