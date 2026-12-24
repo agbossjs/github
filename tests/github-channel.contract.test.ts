@@ -1,6 +1,7 @@
 import { ChannelOutcomeKind } from "@agboss/core";
 import {
   channelTransportContract,
+  type ChannelTransportContext,
   type ChannelTransportHarness,
 } from "@agboss/core/testing/contracts";
 import {
@@ -10,7 +11,7 @@ import {
 } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
 import { GitHubChannel, GitHubWebhook, type GitHubIssueRef } from "../src/index.js";
-import { pauseIdOfCard } from "../src/marker.js";
+import { NOTE_OPENING, pauseIdOfCard } from "../src/marker.js";
 import { pollAsk, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
@@ -41,11 +42,24 @@ const commentOf = (answer: TransportAnswer): string =>
 
 channelTransportContract({
   name: "GitHub",
-  async harness({ app, clock }): Promise<ChannelTransportHarness> {
+  neverRedelivers: true, // only when somebody presses Redeliver
+  async harness({
+    app,
+    clock,
+    channel: channelName,
+    isTenantNamed,
+  }: ChannelTransportContext): Promise<ChannelTransportHarness> {
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
     const channel = new ContractChannel(client, client);
-    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock });
+    const webhook = new GitHubWebhook(app, {
+      writer: client,
+      reader: client,
+      secrets: [SECRET],
+      clock,
+      channel: channelName,
+      ...(isTenantNamed ? { allTenants: true } : {}),
+    });
     const cardsOf = (pauseId: string) =>
       fake.comments("acme", "ledger", 7).filter((one) => pauseIdOfCard(one.body) === pauseId);
     // the pause's card is on its thread, as `send` left it; so is the one a later send will replace
@@ -53,29 +67,42 @@ channelTransportContract({
       externalRef: string;
     };
     await channel.send(sendAsk({ pauseId: REPLACED }));
+    const poll = (pauseId: string) =>
+      channel.poll(pollAsk({ pauseId, externalRef: sent.externalRef }));
+    let polled = "";
     return {
       channel,
       externalRef: sent.externalRef,
       anotherPod: () => new ContractChannel(client, client),
       actorOf: (user) => ({ id: LOGINS[user] }),
-      webhookRequest: (answer) =>
-        signed(
-          commentPayload({
-            login: LOGINS[answer.user],
-            body: commentOf(answer),
-            issue: isOffCard(answer) ? ELSEWHERE.number : THREAD.number,
-          }),
-        ),
-      handle: async (request) => (await webhook.handle(request)).status,
+      webhookRequest: (answer) => {
+        const issue = isOffCard(answer) ? ELSEWHERE : THREAD;
+        const said = { login: LOGINS[answer.user], body: commentOf(answer) };
+        const { id } = fake.add(issue, said);
+        return signed(
+          commentPayload({ ...said, commentId: id, issue: issue.number, at: clock.now() }),
+        );
+      },
+      redelivery: (request) => request, // GitHub stamps no delivery
+      handle: async (request) => {
+        const { status } = await webhook.handle(request);
+        await webhook.settled(); // its person was told
+        return status;
+      },
       natFree: async (answer) => {
         fake.add(isOffCard(answer) ? ELSEWHERE : THREAD, {
           login: LOGINS[answer.user],
           body: commentOf(answer),
         });
-        return await channel.poll(
-          pollAsk({ pauseId: answer.pauseId, externalRef: sent.externalRef }),
-        );
+        polled = answer.pauseId;
+        return await poll(polled);
       },
+      natFreeAgain: () => poll(polled),
+      told: () =>
+        fake
+          .comments("acme", "ledger", THREAD.number)
+          .map((one) => one.body)
+          .filter((body) => body.startsWith(NOTE_OPENING)),
       upstreamEdits: (pauseId) =>
         cardsOf(pauseId).reduce((sum, one) => sum + (fake.edits.get(one.id) ?? 0), 0),
       isReplaced: (pauseId) =>
@@ -102,7 +129,8 @@ describe("GitHub channel", () => {
       const again = await channel.poll(pollAsk({ externalRef }));
       expect(again).toStrictEqual(polled);
       const reads = fake.requests.filter((one) => one.method === "GET").map((one) => one.status);
-      expect(reads.slice(-2)).toStrictEqual([200, 304]);
+      // each poll reads the comments since the ask, and the whole thread for an answer that names no request
+      expect(reads.slice(-4)).toStrictEqual([200, 200, 304, 304]);
       expect(fake.requests.filter((one) => one.method !== "GET")).toHaveLength(1);
     } finally {
       await fake.stop();

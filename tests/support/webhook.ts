@@ -19,6 +19,8 @@ export interface CommentPayload {
   readonly repo?: string;
   readonly owner?: string;
   readonly isEdited?: boolean;
+  /** When it was written; default five seconds after the tests' clocks begin. */
+  readonly at?: Date;
   /** The acting user when it is not the comment's author. */
   readonly sender?: { login: string; type?: string };
 }
@@ -36,10 +38,19 @@ const DEFAULTS = {
   isEdited: false,
 };
 
+/** The comments written so far, by id: GitHub delivers one that is on its thread. `FakeThread` shows them. */
+export const written = new Map<
+  number,
+  { readonly thread: string; readonly login: string; readonly body: string }
+>();
+
 /** An `issue_comment` payload as GitHub sends it. */
 export function commentPayload(over: CommentPayload = {}): string {
   const one = { ...DEFAULTS, ...over };
-  const at = "2026-01-05T09:00:05Z";
+  const at = over.at?.toISOString() ?? "2026-01-05T09:00:05Z";
+  const { login, body } = one;
+  const thread = `${one.owner}/${one.repo}#${String(one.issue)}`.toLowerCase();
+  written.set(one.commentId, { thread, login, body });
   return JSON.stringify({
     action: one.action,
     issue: { number: one.issue },

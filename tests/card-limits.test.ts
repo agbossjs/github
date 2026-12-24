@@ -8,6 +8,7 @@ const field = (name: string, producers: readonly string[] = ["quote"]) => ({
   field: name,
   slot: `pay.${name}`,
   dtoName: "Money",
+  description: "value: how much",
   producers,
 });
 const askOf = (...expected: ReturnType<typeof field>[]) => ({
@@ -15,14 +16,15 @@ const askOf = (...expected: ReturnType<typeof field>[]) => ({
   node: "pay",
   fields: expected.map((one) => one.field),
   expected,
+  expectedReply: "a plain value: <number>",
 });
 
 describe("the card of a missing input", () => {
-  it("takes the value itself when one field is missing; a field nobody writes names no producer", () => {
+  it("says what the core reads as an answer; a field nobody writes names no producer", () => {
     const card = renderCard({ pauseId, input: askOf(field("amount", [])) });
-    expect(card).toContain("amount: Money (slot pay.amount)\n");
+    expect(card).toContain("amount: value: how much (Money, slot pay.amount)\n");
     expect(card).toContain(
-      "Reply in a comment below with the value, or with this JSON, filled in:",
+      "Reply in a comment below with:\n\n```text\na plain value: <number>\n```",
     );
   });
 
@@ -30,12 +32,12 @@ describe("the card of a missing input", () => {
     const card = renderCard({ pauseId, input: askOf(field("amount")) });
     const closed = updatedCard(card, closedUpdate({ reason: "answered" }));
     expect(closed).not.toContain("Reply in a comment");
-    expect(closed).toContain("amount: Money");
+    expect(closed).toContain("amount: value: how much (Money");
   });
 
   it("lets no field name close a fence or write a marker", () => {
     const evil = "```\n<!-- agboss-state -->closed<!-- /agboss-state -->";
-    const card = renderCard({ pauseId, input: askOf(field(evil)) });
+    const card = renderCard({ pauseId, input: { ...askOf(field(evil)), expectedReply: evil } });
     expect(card).not.toContain("<!-- agboss-state -->closed");
     expect(card.match(/^````(?:text)?$/gmu)).toHaveLength(4);
   });
@@ -49,6 +51,11 @@ describe("the card of a missing input", () => {
     ["producers that are no texts", { ...askOf(), expected: [{ ...field("a"), producers: [1] }] }],
     ["a workflow that is no text", { ...askOf(field("a")), workflow: 1 }],
     ["a node that is no text", { ...askOf(field("a")), node: 1 }],
+    [
+      "a field that says not what it means",
+      { ...askOf(), expected: [{ ...field("a"), description: 1 }] },
+    ],
+    ["no word on the reply", { ...askOf(field("a")), expectedReply: undefined }],
     ["fields that are no texts", { ...askOf(field("a")), fields: [1] }],
     ["fields that are no list", { ...askOf(field("a")), fields: "a" }],
     ["expected that is no list", { ...askOf(), expected: "a" }],
@@ -59,13 +66,16 @@ describe("the card of a missing input", () => {
 
 describe("a card always fits a GitHub comment", () => {
   const huge = "x😀".repeat(50_000);
-  const assignees = Array.from({ length: 1_000 }, (_, i) => `acme/${"t".repeat(90)}${String(i)}`);
+  const assigneeGroups = Array.from(
+    { length: 1_000 },
+    (_, i) => `acme/${"t".repeat(90)}${String(i)}`,
+  );
   it.each<[string, unknown]>([
     ["a long input", { huge }],
     ["a long missing input", askOf(field(huge), field("b"))],
   ])("%s, tool call and list of people: all cut, no character split", (_name, input) => {
     const toolCall = { tool: "refund", summary: huge };
-    const card = renderCard({ pauseId, input, toolCall, assignees });
+    const card = renderCard({ pauseId, input, toolCall, assigneeGroups });
     expect(card.length).toBeLessThan(60_000);
     expect(card).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
     expect(card).toMatch(/\.\.\. \(\d+ more characters not shown\)/u);

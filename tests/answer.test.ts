@@ -27,8 +27,20 @@ describe("reading a comment", () => {
     });
   });
 
-  it("reads the command from the first line that is not blank, and nothing from later lines", () => {
-    expect(read("\n\n/approve ok\n/reject no")?.answer).toStrictEqual({
+  it("is a command only when the whole text is one: anything after its line may take it back", () => {
+    for (const body of [
+      "\n\n/approve ok\n/reject no",
+      "/approve\nNo wait, do not pay",
+      "/approve\r\n\r\nLooks good",
+      "/approve or /reject?",
+      "/reject\n/approve",
+      "/approve\u2028no",
+    ]) {
+      const { answer, isCommand } = read(body) ?? {};
+      expect(answer).toStrictEqual({ kind: "more-below" });
+      expect(isCommand).toBe(true);
+    }
+    expect(read("\n\n/approve ok\n \n")?.answer).toStrictEqual({
       kind: "decision",
       decision: { approved: true, reason: "ok" },
     });
@@ -56,6 +68,24 @@ describe("reading a comment", () => {
     });
   });
 
+  it("such a text keeps the pause its command names, and is taken where other replies are not", () => {
+    const off = answerRulesOf({ acceptReplies: false });
+    expect(read(`/approve ${ID}\nno, wait`, off)).toMatchObject({
+      pauseId: ID,
+      answer: { kind: "more-below" },
+    });
+  });
+
+  it("an id that does not choose the request, for its place or its spelling, may say that another is meant", () => {
+    expect(read(`/approve the one with ${ID}`)?.quoted).toStrictEqual([ID]);
+    expect(read(`/approve ${ID.toUpperCase()}`)?.quoted).toStrictEqual([ID]);
+    expect(read(`/approve ${ID.slice(1)}`)?.quoted).toStrictEqual([ID.slice(1)]);
+    expect(read(`/approve ${ID}, please`)?.quoted).toStrictEqual([ID]);
+    // the id of a commit is a reason
+    expect(read(`/approve ${"3f06695a".repeat(5)}`)?.quoted).toStrictEqual([]);
+    expect(read(`/approve ${ID} not ${ID}`)).toMatchObject({ pauseId: ID });
+  });
+
   it("is no command when text comes before the verb on its line, or it is indented", () => {
     expect(read("please /approve")?.answer.kind).toBe("reply");
     expect(read("  /approve")?.answer.kind).toBe("reply");
@@ -64,7 +94,8 @@ describe("reading a comment", () => {
 
   it("reads a command after blank lines and with Windows line ends", () => {
     expect(read("\r\n /approve ok\r\nmore")?.answer.kind).toBe("reply");
-    expect(read(" \n\t\n/reject  no\r\nmore")?.answer).toStrictEqual({
+    expect(read("\r\n/approve ok\r\nmore")?.answer.kind).toBe("more-below");
+    expect(read(" \n\t\n/reject  no\r\n")?.answer).toStrictEqual({
       kind: "decision",
       decision: { approved: false, reason: "no" },
     });
@@ -117,6 +148,7 @@ const comment = (over: Partial<GitHubComment> = {}): GitHubComment => ({
   association: "MEMBER",
   createdAt: "2026-01-05T09:00:00Z",
   updatedAt: "2026-01-05T09:00:00Z",
+  isViaApp: false,
   ...over,
 });
 

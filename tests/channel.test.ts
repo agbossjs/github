@@ -2,7 +2,7 @@ import { ChannelOutcomeKind, LogLevel, PauseClosedReason, type LogEntry } from "
 import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deliveriesOf, pauseIdOfCard } from "../src/marker.js";
-import { closedNotice, notice, OTHER, PAUSE, sendAsk } from "./support/asks.js";
+import { closedNotice, notice, OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { RefundChannel, THREAD } from "./support/target.js";
@@ -210,5 +210,45 @@ describe("the notices", () => {
     await channel.onPauseClosed(closedNotice("a b-->c", ref));
     expect(deliveriesOf(card()?.body ?? "")).toStrictEqual([]);
     expect(card()?.body).toContain("Closed (answered)");
+  });
+});
+
+describe("a poll that passes over an answer its author took back", () => {
+  it("logs it once for a pause, without the words, and not when they answered again", async () => {
+    const entries: LogEntry[] = [];
+    const client = await clientOver(fake);
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const logged = new RefundChannel(client, client, logger, new VirtualClock());
+    const { externalRef } = (await logged.send(sendAsk())) as { externalRef: string };
+    const poll = () => logged.poll(pollAsk({ externalRef }));
+    fake.add(THREAD, { login: "alice", body: "/approve" });
+    await poll();
+    expect(entries).toStrictEqual([]);
+
+    fake.add(THREAD, { login: "alice", body: "secret talk\n\n> quoted" });
+    expect(await poll()).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    await poll();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ level: LogLevel.Warn, code: "github.answer-taken-back" });
+    expect(entries[0]?.message).toContain(PAUSE);
+    expect(entries[0]?.message).not.toMatch(/secret|quoted|alice/u);
+
+    const other = new RefundChannel(client, client, logger, new VirtualClock());
+    fake.add(THREAD, { login: "alice", body: "/approve" });
+    expect(await other.poll(pollAsk({ externalRef }))).toMatchObject({
+      kind: ChannelOutcomeKind.Decided,
+    });
+    expect(entries).toHaveLength(1);
+  });
+
+  it("logs nothing of talk that took no answer back", async () => {
+    const entries: LogEntry[] = [];
+    const client = await clientOver(fake);
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const logged = new RefundChannel(client, client, logger, new VirtualClock());
+    const { externalRef } = (await logged.send(sendAsk())) as { externalRef: string };
+    fake.add(THREAD, { login: "alice", body: "look\n\n> quoted" });
+    await logged.poll(pollAsk({ externalRef }));
+    expect(entries).toStrictEqual([]);
   });
 });

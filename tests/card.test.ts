@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readComment } from "../src/answer.js";
+import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import { OPEN_STATUS, isClosed, renderCard, updatedCard } from "../src/card.js";
 import { pauseIdOfCard } from "../src/marker.js";
 import {
@@ -20,7 +22,6 @@ describe("the card", () => {
     expect(pauseIdOfCard(card)).toBe(ID);
     expect(card).toContain("/approve [reason]");
     expect(card).toContain("/reject [reason]");
-    expect(card).toContain(`/approve <id> [reason]`);
     expect(card).toContain(`Request id: \`${ID}\``);
     expect(card).toContain(OPEN_STATUS);
     expect(isClosed(card)).toBe(false);
@@ -31,12 +32,13 @@ describe("the card", () => {
       ...ask,
       toolCall: { tool: "refund", summary: "pay 10" },
       expiresAt: new Date("2026-01-06T09:00:00Z"),
-      assignees: ["alice", "acme/finance", "bob[bot]"],
+      assignees: ["alice", "bob[bot]"],
+      assigneeGroups: ["acme/finance"],
     });
     expect(card).toContain('"amount": 10');
     expect(card).toContain("Tool: refund\nSummary: pay 10");
     expect(card).toContain("Expires: 2026-01-06T09:00:00.000Z");
-    expect(card).toContain("cc @alice @acme/finance @bob[bot]");
+    expect(card).toContain("cc @acme/finance @alice @bob[bot]");
   });
 
   it("mentions no one whose name is not a login or a team slug", () => {
@@ -92,6 +94,24 @@ describe("a notice's update of the card", () => {
     expect(closed).toContain(`Request id: \`${ID}\``);
   });
 
+  it("prints the exact lines that answer it on a thread with other requests: copied, each names it", () => {
+    const card = renderCard(ask);
+    for (const command of ["/approve", "/reject"]) {
+      expect(card).toContain(`\`${command} ${ID}\``);
+      const read = readComment({ body: `${command} ${ID}` }, DEFAULT_ANSWER_RULES, undefined);
+      expect(read).toMatchObject({ pauseId: ID, answer: { kind: "decision" } });
+    }
+    expect(card).toContain(`\`/answer ${ID} <your answer>\``);
+  });
+
+  it("below another request asks for the id alone, and never says that a command without it is enough", () => {
+    const card = renderCard({ ...ask, isBelowAnother: true });
+    for (const line of [`/approve ${ID}`, `/reject ${ID}`, `/answer ${ID} <your answer>`])
+      expect(card).toContain(`\`${line}\``);
+    expect(card).not.toMatch(/\/(?:approve|reject|answer)(?! [0-9a-f]{32})/u);
+    expect(card).not.toContain("in your own words");
+  });
+
   it("is never reopened by a late reminder, but takes another closing update", () => {
     const closed = updatedCard(open, closedUpdate({ reason: "expired" }));
     expect(updatedCard(closed, timeoutUpdate({ expiresAt: undefined }))).toBe(closed);
@@ -109,6 +129,7 @@ describe("a notice's update of the card", () => {
     expect(reassignedUpdate({ assignees: ["al ice", "bob"] })).toStrictEqual({
       status: "Reassigned to `alice`, `bob`. Waiting for an answer.",
       isClosing: false,
+      assignment: { assignees: ["al ice", "bob"], assigneeGroups: [] },
     });
     expect(reassignedUpdate({}).status).toBe("Reassigned. Waiting for an answer.");
     expect(notTakenUpdate({ reason: "cancelled", actor: { id: "bob" } })).toStrictEqual({

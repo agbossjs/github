@@ -10,11 +10,14 @@ import {
   type GitHubIssueRef,
 } from "../src/index.js";
 import { ASKED_AT, PAUSE } from "./support/asks.js";
+import { renderCard } from "../src/card.js";
 import { clientOver } from "./support/client.js";
 import { FakeApp } from "./support/fake-app.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { THREAD } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
+import { FakeWriter } from "./support/fake-writer.js";
 
 // #1571: the hold policy's ask for a node's missing required input — a pause of the built-in HoldMissingInputTask
 // that a person answers with the value, in words, on the issue the application chose for it
@@ -37,9 +40,22 @@ const INPUT = {
   node: "pay",
   fields: ["amount", "currency"],
   expected: [
-    { field: "amount", slot: "pay.amount", dtoName: "Money", producers: ["quote"] },
-    { field: "currency", slot: "pay.currency", dtoName: "Text", producers: ["quote", "fx"] },
+    {
+      field: "amount",
+      slot: "pay.amount",
+      dtoName: "Money",
+      description: "value: how much",
+      producers: ["quote"],
+    },
+    {
+      field: "currency",
+      slot: "pay.currency",
+      dtoName: "Text",
+      description: "code: which",
+      producers: ["quote", "fx"],
+    },
   ],
+  expectedReply: 'a JSON object: {"amount": {"value": <number>}, "currency": {"code": <text>}}',
 };
 const sendAsk = {
   pauseId: PAUSE,
@@ -77,16 +93,31 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
         "```text",
         "workflow: refund-flow",
         "node: pay",
-        "amount: Money (slot pay.amount, from quote)",
-        "currency: Text (slot pay.currency, from quote, fx)",
+        "amount: value: how much (Money, slot pay.amount, from quote)",
+        "currency: code: which (Text, slot pay.currency, from quote, fx)",
         "```",
       ].join("\n"),
     );
     expect(card).toContain(
-      'Reply in a comment below with this JSON, filled in:\n\n```text\n{"amount": ..., "currency": ...}\n```',
+      `Reply in a comment below with:\n\n\`\`\`text\n${INPUT.expectedReply}\n\`\`\``,
     );
     expect(card).not.toContain("/approve");
     expect(card).toContain(`Request id: \`${PAUSE}\``);
+  });
+
+  it("of a later request on the thread says that the answer must name it, and shows the whole line", () => {
+    const card = renderCard({ pauseId: PAUSE, input: INPUT, isBelowAnother: true });
+    expect(card).toContain("an answer must name it. Reply in a comment below with:");
+    expect(card).toContain(`\`\`\`text\n/answer ${PAUSE} ${INPUT.expectedReply}\n\`\`\``);
+  });
+
+  it.each([
+    ["an expected entry that is nothing", [null]],
+    ["one entry of another shape beside a right one", [...INPUT.expected, { field: "b" }]],
+  ])("another ask with %s is shown as it is, and takes a command", (_name, expected) => {
+    const card = renderCard({ pauseId: PAUSE, input: { ...INPUT, expected } });
+    expect(card).toContain("/approve");
+    expect(card).toContain('"workflow": "refund-flow"');
   });
 
   it("takes a person's free-text answer by poll, as their words for the pause's interpreter", async () => {
@@ -99,14 +130,20 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     });
   });
 
-  it("takes it by webhook: the pause is resumed with the reply, as the verified sender", async () => {
+  it("takes it by webhook: the reply is recorded for the pause, as the verified sender", async () => {
     const app = new FakeApp();
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
-    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock: new VirtualClock() });
+    const webhook = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      channel: "github",
+      secrets: [SECRET],
+      clock: new VirtualClock(),
+    });
     const result = await webhook.handle(
       signed(commentPayload({ body: "amount 12, currency EUR", login: "alice" })),
     );
-    expect(result).toStrictEqual({ status: 200, result: "resumed" });
+    expect(result).toStrictEqual({ status: 200, result: "recorded" });
     expect(app.resumes).toHaveLength(1);
     expect(app.resumes[0]?.request).toStrictEqual({
       pauseId: PAUSE,
@@ -115,14 +152,20 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     expect(app.resumes[0]?.options).toStrictEqual({ tenantId: "t1", actor: { id: "alice" } });
   });
 
-  it("an uninterpretable reply leaves the pause pending: the core's refusal is a 422, not a failure", async () => {
+  it("an uninterpretable reply leaves the pause pending: the core's refusal is acknowledged, not a failure", async () => {
     const { PauseError } = await import("@agboss/core");
     const app = new FakeApp();
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
     app.failures.push(new PauseError.UninterpretableReply("no value"));
-    const webhook = new GitHubWebhook(app, { secrets: [SECRET], clock: new VirtualClock() });
+    const webhook = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      channel: "github",
+      secrets: [SECRET],
+      clock: new VirtualClock(),
+    });
     expect(
       await webhook.handle(signed(commentPayload({ body: "hm, let me think" }))),
-    ).toStrictEqual({ status: 422, result: "uninterpretable" });
+    ).toStrictEqual({ status: 200, result: "uninterpretable" });
   });
 });

@@ -1,10 +1,13 @@
 import { PauseClosedReason, PauseError } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { days } from "@agboss/core/units";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GitHubWebhook } from "../src/index.js";
 import { PAUSE, OTHER } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
+import { FakeWriter } from "./support/fake-writer.js";
 
 let app: FakeApp;
 let webhook: GitHubWebhook;
@@ -17,6 +20,9 @@ beforeEach(() => {
   app = new FakeApp();
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
   webhook = new GitHubWebhook(app, {
+    writer: new FakeWriter(),
+    reader: new FakeThread(app),
+    channel: "github",
     secrets: [SECRET],
     clock: new VirtualClock(),
     onError: (error) => errors.push(error),
@@ -65,23 +71,48 @@ describe("the signature", () => {
   });
 
   it("is refused to be built without a secret", () => {
-    expect(() => new GitHubWebhook(app, { secrets: [], clock: new VirtualClock() })).toThrow(
-      TypeError,
-    );
-    expect(() => new GitHubWebhook(app, { secrets: [""], clock: new VirtualClock() })).toThrow(
-      TypeError,
-    );
-    expect(() => new GitHubWebhook(app, { secrets: [SECRET] })).toThrow(/Clock/u);
+    expect(
+      () =>
+        new GitHubWebhook(app, {
+          writer: new FakeWriter(),
+          reader: new FakeThread(app),
+          channel: "github",
+          secrets: [],
+          clock: new VirtualClock(),
+        }),
+    ).toThrow(TypeError);
+    expect(
+      () =>
+        new GitHubWebhook(app, {
+          writer: new FakeWriter(),
+          reader: new FakeThread(app),
+          channel: "github",
+          secrets: [""],
+          clock: new VirtualClock(),
+        }),
+    ).toThrow(TypeError);
   });
 
-  it("takes the application's Clock when none is given", () => {
-    const clock = new VirtualClock();
-    const withClock = Object.assign(new FakeApp(), { resolve: () => clock });
-    expect(() => new GitHubWebhook(withClock, { secrets: [SECRET] })).not.toThrow();
+  it("takes the application's Clock when none is given", async () => {
+    const { clock } = app;
+    const own = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      channel: "github",
+      secrets: [SECRET],
+    });
+    const request = signed(commentPayload(), { id: "d1" });
+    await own.handle(request);
+    expect((await own.handle(request)).result).toBe("replayed");
+    await clock.advance(days(2)); // past the ledger's age, on that clock
+    expect((await own.handle(request)).result).toBe("recorded");
   });
 
   it("accepts either of two secrets while one is rotated out", async () => {
     const rotating = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      channel: "github",
       secrets: ["old", SECRET],
       clock: new VirtualClock(),
     });
@@ -97,17 +128,17 @@ describe("a delivery", () => {
     expect(app.resumes).toStrictEqual([]);
   });
 
-  it("is refused when it is a replay: the same id resumes once", async () => {
+  it("is acknowledged when it is a replay: the same id is recorded once", async () => {
     const request = signed(commentPayload(), { id: "d1" });
-    expect(await webhook.handle(request)).toStrictEqual({ status: 200, result: "resumed" });
-    expect(await webhook.handle(request)).toStrictEqual({ status: 409, result: "replayed" });
+    expect(await webhook.handle(request)).toStrictEqual({ status: 200, result: "recorded" });
+    expect(await webhook.handle(request)).toStrictEqual({ status: 200, result: "replayed" });
     expect(app.resumes).toHaveLength(1);
   });
 
-  it("is refused, while the first is still being handled, as a duplicate in flight", async () => {
+  it("joins the first while that is still being handled", async () => {
     const request = signed(commentPayload(), { id: "d1" });
     const [first, second] = await Promise.all([webhook.handle(request), webhook.handle(request)]);
-    expect([first.status, second.status].sort()).toStrictEqual([200, 409]);
+    expect([first.result, second.result]).toStrictEqual(["recorded", "replayed"]);
     expect(app.resumes).toHaveLength(1);
   });
 
@@ -116,7 +147,7 @@ describe("a delivery", () => {
     const request = signed(commentPayload(), { id: "d1" });
     expect(await webhook.handle(request)).toStrictEqual({ status: 500, result: "failed" });
     expect(errors).toHaveLength(1);
-    expect(await webhook.handle(request)).toStrictEqual({ status: 200, result: "resumed" });
+    expect(await webhook.handle(request)).toStrictEqual({ status: 200, result: "recorded" });
   });
 
   it("is told with `ping`, and ignored for any other event or action", async () => {
@@ -144,7 +175,7 @@ describe("a comment", () => {
   it("answers the pause as the verified commenter, in the pause's tenant, once", async () => {
     expect(await send(commentPayload({ body: "/reject too risky" }))).toStrictEqual({
       status: 200,
-      result: "resumed",
+      result: "recorded",
     });
     expect(app.resumes).toStrictEqual([
       {
@@ -161,15 +192,12 @@ describe("a comment", () => {
 
   it("finds the pause by the id it names in one lookup, in every tenant", async () => {
     await send(commentPayload({ body: `/approve ${PAUSE}` }));
-    expect(app.queries[0]).toStrictEqual({
-      allTenants: true,
-      pauseId: PAUSE,
-      includePauseIds: true,
-    });
+    expect(app.queries[0]).toStrictEqual({ pauseId: PAUSE, channel: "github" });
     expect(app.resumes[0]?.options).toMatchObject({ tenantId: "t1" });
   });
 
   it("finds the pause with no id as the one whose card is the newest above the comment", async () => {
+    const first = { pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF };
     app.pauses.push({ pauseId: OTHER, tenantId: "t2", externalRef: "acme/ledger#7:comment:1800" });
     app.pauses.push({
       pauseId: "1".repeat(32),
@@ -177,12 +205,13 @@ describe("a comment", () => {
       externalRef: "acme/ledger#8:comment:1900",
     });
     app.pauses.push({ pauseId: "2".repeat(32), tenantId: "t4" });
-    await send(commentPayload({ commentId: 1850 }));
     await send(commentPayload({ commentId: 1700 }));
+    app.pauses[0] = { ...first, externalRef: "acme/ledger#9:comment:1500" };
+    await send(commentPayload({ commentId: 1850 }));
     await send(commentPayload({ commentId: 1400 }));
     expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
-      [OTHER, "t2"],
       [PAUSE, "t1"],
+      [OTHER, "t2"],
     ]);
   });
 
@@ -205,6 +234,8 @@ describe("a comment", () => {
 
   it("is scoped to the tenant a repository's pauses belong to, when the application says", async () => {
     const scoped = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock: new VirtualClock(),
       resolveTenantId: (issue) => (issue.repo === "ledger" ? "t1" : undefined),
@@ -213,19 +244,18 @@ describe("a comment", () => {
     await scoped.handle(signed(commentPayload()));
     expect(app.queries[0]).toStrictEqual({
       tenantId: "t1",
-      includePauseIds: true,
       limit: 100,
       channel: "refund-github-channel",
     });
   });
 
-  it("answers nothing on a thread that has no open card, and says so for a named pause that is not there", async () => {
+  it("answers nothing on a thread that has no open card, nor for a named pause that is not there", async () => {
     expect(await send(commentPayload({ issue: 9 }))).toStrictEqual({
       status: 202,
       result: "no-pause",
     });
     expect(await send(commentPayload({ body: `/approve ${OTHER}` }))).toStrictEqual({
-      status: 404,
+      status: 202,
       result: "no-pause",
     });
     expect(app.resumes).toStrictEqual([]);
@@ -233,23 +263,23 @@ describe("a comment", () => {
 
   it("does not let a pause be answered from another thread by its id", async () => {
     expect(await send(commentPayload({ issue: 8, body: `/approve ${PAUSE}` }))).toStrictEqual({
-      status: 404,
+      status: 202,
       result: "no-pause",
     });
     expect(await send(commentPayload({ repo: "other", body: `/approve ${PAUSE}` }))).toStrictEqual({
-      status: 404,
+      status: 202,
       result: "no-pause",
     });
     expect(
       (await send(commentPayload({ issue: 7, commentId: 1400, body: `/approve ${PAUSE}` }))).status,
-    ).toBe(404);
+    ).toBe(202);
     app.pauses.push({ pauseId: OTHER, tenantId: "t1", externalRef: "acme/ledger#9:comment:100" });
     expect((await send(commentPayload({ body: `/approve ${OTHER}`, issue: 9 }))).status).toBe(200);
   });
 });
 
 describe("who may answer", () => {
-  it("refuses a command of a stranger, a bot, an edited comment's author and an organisation with 403, resuming nothing", async () => {
+  it("refuses a command of a stranger, a bot, an edited comment's author and an organisation, resuming nothing", async () => {
     const refused = await Promise.all([
       send(commentPayload({ association: "NONE" })),
       send(commentPayload({ association: "CONTRIBUTOR" })),
@@ -257,7 +287,7 @@ describe("who may answer", () => {
       send(commentPayload({ type: "Organization" })),
       send(commentPayload({ isEdited: true })),
     ]);
-    expect(refused.map((one) => one.status)).toStrictEqual([403, 403, 403, 403, 403]);
+    expect(refused.map((one) => one.status)).toStrictEqual([202, 202, 202, 202, 202]);
     expect(app.resumes).toStrictEqual([]);
   });
 
@@ -269,10 +299,10 @@ describe("who may answer", () => {
     expect(app.resumes).toStrictEqual([]);
   });
 
-  it("leaves the pause open when the core refuses the person: 403, and the same person may not retry in the ledger's name", async () => {
+  it("leaves the pause open when the core refuses the person, and the same person may not retry in the ledger's name", async () => {
     app.failures.push(new PauseError.PermissionDenied({ message: "refused" }));
     expect(await send(commentPayload({ login: "mallory" }), { id: "m1" })).toStrictEqual({
-      status: 403,
+      status: 200,
       result: "refused",
     });
     expect((await send(commentPayload({ login: "alice" }), { id: "a1" })).status).toBe(200);
@@ -283,18 +313,18 @@ describe("what the core says", () => {
   it.each([
     [
       new PauseError.Closed({ pauseId: PAUSE, tenantId: "t1", reason: PauseClosedReason.Answered }),
-      409,
+      200,
     ],
-    [new PauseError.UnknownPause({ message: "x" }), 404],
-    [new PauseError.NotPaused({ message: "x" }), 404],
-    [new PauseError.PermissionDenied({ message: "x" }), 403],
-    [new PauseError.WrongRespondent({ message: "x" }), 403],
-    [new PauseError.UninterpretableReply({ message: "x" }), 422],
+    [new PauseError.UnknownPause({ message: "x" }), 200],
+    [new PauseError.NotPaused({ message: "x" }), 500],
+    [new PauseError.PermissionDenied({ message: "x" }), 200],
+    [new PauseError.WrongRespondent({ message: "x" }), 200],
+    [new PauseError.UninterpretableReply({ message: "x" }), 200],
   ])("%# is answered %j", async (failure, status) => {
     app.failures.push(failure);
     const result = await send(commentPayload());
     expect(result.status).toBe(status);
-    expect(errors).toStrictEqual([]);
+    expect(errors).toHaveLength(status === 500 ? 1 : 0);
   });
 
   it("is a 500 for anything else, told to onError, with the delivery given back", async () => {
@@ -305,33 +335,13 @@ describe("what the core says", () => {
 });
 
 describe("binding to the delivery and the tenant", () => {
-  it("takes the newest card above the comment however the listing is ordered, the first of equal ones", async () => {
-    app.pauses.unshift({
-      pauseId: "6".repeat(32),
-      tenantId: "t6",
-      externalRef: "acme/ledger#7:comment:1800",
-    });
-    app.pauses.push({
-      pauseId: "8".repeat(32),
-      tenantId: "t8",
-      externalRef: "acme/ledger#7:comment:1800",
-    });
-    app.pauses.push({
-      pauseId: "9".repeat(32),
-      tenantId: "t9",
-      externalRef: "acme/ledger#7:comment:1100",
-    });
-    await send(commentPayload({ commentId: 1850 }));
-    expect(app.resumes[0]?.request.pauseId).toBe("6".repeat(32));
-  });
-
   it("answers the pause it named, never another a careless listing returned", async () => {
     app.isSloppy = true;
     app.pauses.unshift({ pauseId: OTHER, tenantId: "t9", externalRef: CARD_REF });
     await send(commentPayload({ body: `/approve ${PAUSE}` }));
     expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
     expect(app.resumes[0]?.options).toMatchObject({ tenantId: "t1" });
-    expect((await send(commentPayload({ body: `/approve ${"5".repeat(32)}` }))).status).toBe(404);
+    expect((await send(commentPayload({ body: `/approve ${"5".repeat(32)}` }))).status).toBe(202);
   });
 
   it("compares the thread as GitHub does, without case", async () => {
@@ -341,16 +351,10 @@ describe("binding to the delivery and the tenant", () => {
     ).toBe(200);
   });
 
-  it("leaves out a pause listed without its id, and asks for the listing it needs once", async () => {
-    app.pauses.unshift({
-      pauseId: OTHER,
-      tenantId: "t9",
-      externalRef: "acme/ledger#7:comment:1900",
-      isIdHidden: true,
-    });
+  it("asks once for the open pauses of its channel, whoever's they are", async () => {
     await send(commentPayload({ commentId: 2000 }));
     expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
-    expect(app.queries).toStrictEqual([{ allTenants: true, includePauseIds: true, limit: 100 }]);
+    expect(app.queries).toStrictEqual([{ channel: "github", limit: 100 }]);
   });
 
   it("reads at most twenty pages of pauses", async () => {
@@ -373,13 +377,10 @@ describe("binding to the delivery and the tenant", () => {
 
   it("answers by id only a pause whose recorded card is on this thread and above the comment; one with no card is never answered", async () => {
     app.pauses.push({ pauseId: OTHER, tenantId: "t1" });
-    expect(await send(commentPayload({ body: `/approve ${OTHER}` }))).toStrictEqual({
-      status: 404,
-      result: "no-pause",
-    });
+    expect((await send(commentPayload({ body: `/approve ${OTHER}` }))).status).toBe(500);
     expect(
       (await send(commentPayload({ commentId: 1500, body: `/approve ${PAUSE}` }))).status,
-    ).toBe(404);
+    ).toBe(202);
     expect(
       (await send(commentPayload({ commentId: 1501, body: `/approve ${PAUSE}` }))).status,
     ).toBe(200);
@@ -388,13 +389,16 @@ describe("binding to the delivery and the tenant", () => {
 
   it("resumes in the tenant the pause is listed under, and not at all for a tenant the repository is not scoped to", async () => {
     const scoped = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      channel: "github",
       secrets: [SECRET],
       clock: new VirtualClock(),
       resolveTenantId: () => "t2",
     });
     expect(
       (await scoped.handle(signed(commentPayload({ body: `/approve ${PAUSE}` })))).status,
-    ).toBe(404);
+    ).toBe(202);
     expect((await scoped.handle(signed(commentPayload()))).status).toBe(202);
     expect(app.resumes).toStrictEqual([]);
     await send(commentPayload({ body: `/approve ${PAUSE}` }));
@@ -412,15 +416,15 @@ describe("the acting user", () => {
     expect(
       await send(commentPayload({ login: "alice", sender: { login: "mallory" } })),
     ).toStrictEqual({
-      status: 403,
+      status: 202,
       result: "sender-mismatch",
     });
     expect((await send(commentPayload({ sender: { login: "alice", type: "Bot" } }))).status).toBe(
-      403,
+      202,
     );
     expect(
       (await send(commentPayload({ login: "Alice", sender: { login: "alice" } }))).status,
-    ).toBe(403);
+    ).toBe(202);
     expect(app.resumes).toStrictEqual([]);
   });
 

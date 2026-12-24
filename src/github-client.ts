@@ -8,6 +8,7 @@ import {
   GitHubReadPort,
   type CommentListing,
   type ListCommentsRequest,
+  type TeamMemberRequest,
 } from "./github-read-port.js";
 import { GITHUB_SETTINGS, type GitHubSettings } from "./github-settings.js";
 import { GitHubWritePort } from "./github-write-port.js";
@@ -72,6 +73,35 @@ export class GitHubClient implements GitHubReadPort, GitHubWritePort {
       if (read.comments.length < PAGE_SIZE) return { comments, isUnchanged };
     }
     throw new GitHubApiError("the issue has more comments than a listing reads", 200);
+  }
+
+  async isTeamMember({ org, slug, login, signal }: TeamMemberRequest): Promise<boolean> {
+    const [inOrg, team, user] = [org, slug, login].map(encodeURIComponent);
+    const path = `/orgs/${String(inOrg)}/teams/${String(team)}/memberships/${String(user)}`;
+    try {
+      const { json } = await this.#call({
+        method: "GET",
+        path,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      // "pending": invited, and not a member yet
+      return (json as { readonly state?: unknown } | undefined)?.state === "active";
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+    await this.#assertTeam(`/orgs/${String(inOrg)}/teams/${String(team)}`, signal);
+    return false;
+  }
+
+  /** A team that is gone, or that the token cannot see, has the same 404 as a person who is not in it: nobody can say who is. */
+  async #assertTeam(path: string, signal: AbortSignal | undefined): Promise<void> {
+    try {
+      await this.#call({ method: "GET", path, ...(signal === undefined ? {} : { signal }) });
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      const why = "a team that a pause names does not exist, or the token cannot see it";
+      throw new GitHubApiError(why, 404);
+    }
   }
 
   async createComment(
@@ -141,3 +171,6 @@ export class GitHubClient implements GitHubReadPort, GitHubWritePort {
     }
   }
 }
+
+const isNotFound = (error: unknown): boolean =>
+  error instanceof GitHubApiError && error.status === 404;

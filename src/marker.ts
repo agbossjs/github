@@ -16,6 +16,12 @@ export const isPauseId = (text: string): boolean => PAUSE_ID.test(text);
 
 export const openingOf = (pauseId: string): string => `<!-- agboss-pause:${pauseId} -->`;
 
+/** What a comment to a person opens with. */
+export const NOTE_OPENING = "<!-- agboss-note -->";
+
+/** Whether the channel wrote this comment: with a personal token GitHub names a person as its author, and it still answers nothing. */
+export const isOwnComment = (body: string): boolean => body.startsWith("<!-- agboss-");
+
 /** The pause a card opens with its marker; `undefined` for a body that is no card (the marker must be the very first thing). */
 export function pauseIdOfCard(body: string): string | undefined {
   return OPENING.exec(body)?.[1];
@@ -49,6 +55,14 @@ export function withRegion(body: string, name: string, text: string): string {
   const end = body.indexOf(close, start);
   if (Math.min(start, end) < 0) return body;
   return `${body.slice(0, start + open.length)}${text}${body.slice(end)}`;
+}
+
+/** The text of a card's region; empty when it has none. */
+export function regionIn(body: string, name: string): string {
+  const open = `<!-- agboss-${name} -->`;
+  const start = body.indexOf(open);
+  const end = body.indexOf(`<!-- /agboss-${name} -->`, start);
+  return Math.min(start, end) < 0 ? "" : body.slice(start + open.length, end);
 }
 
 /** A region as a card writes it. */

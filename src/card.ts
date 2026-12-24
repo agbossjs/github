@@ -1,37 +1,32 @@
+import type { PauseAssignment } from "@agboss/core";
+import { fenced } from "./fence.js";
+import { mentionsOf, PEOPLE } from "./mentions.js";
 import { howToAnswer, missingInputLines, missingInputOf } from "./missing-input.js";
 import { openingOf, regionOf, withRegion } from "./marker.js";
 
 /** What a card is rendered from: the pause's ask, as `send` got it. */
-export interface CardAsk {
+export interface CardAsk extends PauseAssignment {
   readonly pauseId: string;
   /** What it asks, as the core hands it over (sensitive fields masked). */
   readonly input: unknown;
   readonly toolCall?: { readonly tool: string; readonly summary?: string };
   readonly expiresAt?: Date;
-  readonly assignees?: readonly string[];
+  /** Another request's card stands above on the thread: only an answer that names this one is taken. */
+  readonly isBelowAnother?: boolean;
 }
 
 /** GitHub refuses a comment over 65536 characters; the parts of a card together stay well under, whatever the ask is. */
 const MAX_INPUT_LENGTH = 20_000;
 const MAX_TOOL_LENGTH = 5_000;
 const MAX_SHAPE_LENGTH = 5_000;
-const MAX_MENTIONS = 50;
-
-const LOGIN =
-  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$|^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/u;
 
 /**
  * Text from the pause's own input, made inert: an HTML comment opener is broken by a zero-width space, so nothing in an
- * input (a model's tool arguments) can write a marker the card's own edits would later find first.
+ * input (a model's tool arguments) can write a marker the card's own edits would later find first, and so is a line that
+ * reads like the card's own id, which a person may quote.
  */
-const inert = (text: string): string => text.replaceAll("<!--", "<!\u200b--");
-
-/** A code fence longer than any run of backticks in `text`, so nothing in `text` can close it and become markup. */
-function fenced(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/gu)].map((run) => run[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${text}\n${fence}`;
-}
+const inert = (text: string): string =>
+  text.replaceAll("<!--", "<!\u200b--").replace(/(request)(\s+id\s*:)/giu, "$1\u200b$2");
 
 /** The start of `text` that fits `limit` (never cut inside a character), and how much is left out. */
 function clip(text: string, limit: number): string {
@@ -48,30 +43,26 @@ function inputText(input: unknown): string {
   return input === undefined ? "" : JSON.stringify(input, null, 2);
 }
 
-/** The mentions the card notifies: only well-formed logins and `org/team` slugs, never a text taken as it came. */
-function mentionsOf(assignees: readonly string[] | undefined): string {
-  const valid = (assignees ?? []).filter((one) => LOGIN.test(one));
-  if (valid.length === 0) return "";
-  const left = valid.length - MAX_MENTIONS;
-  const more = left > 0 ? ` and ${String(left)} more` : "";
-  return `\n\ncc ${valid
-    .slice(0, MAX_MENTIONS)
-    .map((one) => `@${one}`)
-    .join(" ")}${more}`;
-}
+/** The heading of every card: a comment that quotes it is about the ask. */
+export const CARD_TITLE = "AGBoss needs an answer";
 
 export const OPEN_STATUS = "Waiting for an answer.";
 
-const INSTRUCTIONS =
-  "\n\nReply with `/approve [reason]` or `/reject [reason]`, or answer in your own words. " +
-  "With several open requests on this thread, name the one you answer: `/approve <id> [reason]`.\n";
-
-/** How to answer: with a command or in words; a missing input needs a value, so no command answers it. */
-function instructionsOf(input: unknown): string {
+/**
+ * How to answer: with a command or in words, and the lines to copy that name the request; those alone below another request. A
+ * missing input needs a value, so no command answers it.
+ */
+function instructionsOf({ input, pauseId, isBelowAnother = false }: CardAsk): string {
   const missing = missingInputOf(input);
-  if (missing === undefined) return INSTRUCTIONS;
-  const { words, shape } = howToAnswer(missing);
-  return `\n\n${words}\n\n${fenced(inert(clip(shape, MAX_SHAPE_LENGTH)))}\n`;
+  if (missing !== undefined) {
+    const { words, shape } = howToAnswer(missing, pauseId, isBelowAnother);
+    return `\n\n${words}\n\n${fenced(inert(clip(shape, MAX_SHAPE_LENGTH)))}\n`;
+  }
+  const lines = `\`/approve ${pauseId}\`, \`/reject ${pauseId}\` or \`/answer ${pauseId} <your answer>\``;
+  return isBelowAnother
+    ? `\n\nThis is not the first request on this thread, so an answer must name it. Copy one of these lines: ${lines}.\n`
+    : "\n\nReply with `/approve [reason]` or `/reject [reason]`, or answer in your own words.\n\n" +
+        `When another request stands below this one, copy one of these lines: ${lines}.\n`;
 }
 
 /** The card AGBoss posts for a pause: its marker, what it asks, who it is for, and how to answer it. */
@@ -85,13 +76,13 @@ export function renderCard(ask: CardAsk): string {
   const expires = ask.expiresAt === undefined ? "" : `\n\nExpires: ${ask.expiresAt.toISOString()}`;
   return [
     openingOf(ask.pauseId),
-    "### AGBoss needs an answer",
+    `### ${CARD_TITLE}`,
     "",
     fenced(inert(`${tool}${clip(inputText(ask.input), MAX_INPUT_LENGTH)}`)),
-    `${mentionsOf(ask.assignees)}${expires}`,
+    `${regionOf(PEOPLE, mentionsOf(ask))}${expires}`,
     "",
     `**Status:** ${regionOf("status", OPEN_STATUS)}`,
-    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", instructionsOf(ask.input))}`,
+    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", instructionsOf(ask))}`,
     `Request id: \`${ask.pauseId}\``,
     "",
   ].join("\n");
@@ -100,18 +91,26 @@ export function renderCard(ask: CardAsk): string {
 export const isClosed = (body: string): boolean =>
   body.includes("<!-- agboss-state -->closed<!-- /agboss-state -->");
 
+/** Whether a body has the hidden lines of a card's state, which no other comment has. */
+export const hasCardLines = (body: string): boolean => body.includes("<!-- agboss-state -->");
+
 /** What a notice does to a card. */
 export interface CardUpdate {
   /** The new status line (plain text; nothing taken from the pause's own input). */
   readonly status: string;
   /** Whether the pause is over: the instructions come off and the card stays closed. */
   readonly isClosing: boolean;
+  /** Whom the pause is for from now on; absent: nothing changed. */
+  readonly assignment?: PauseAssignment;
 }
 
 /** The card with `update` applied; a closed card takes only a closing update (a late reminder never reopens it). */
 export function updatedCard(body: string, update: CardUpdate): string {
   if (isClosed(body) && !update.isClosing) return body;
-  const withStatus = withRegion(body, "status", update.status);
+  const { assignment } = update;
+  const forWhom =
+    assignment === undefined ? body : withRegion(body, PEOPLE, mentionsOf(assignment));
+  const withStatus = withRegion(forWhom, "status", update.status);
   if (!update.isClosing) return withStatus;
   return withRegion(withRegion(withStatus, "state", "closed"), "instructions", "\n");
 }

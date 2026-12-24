@@ -13,11 +13,13 @@ export interface GitHubWebhookListenerOptions extends Omit<GitHubWebhookSettings
   readonly maxBodySize?: number;
 }
 
+/** The shape `@agboss/core/http` mounts (agbossjs/agboss#1617): it takes the request itself, and bounds the body as it reads it. */
 export interface GitHubWebhookListener {
-  /** `http.createServer(listener.handler)`. */
-  readonly handler: (req: IncomingMessage, res: ServerResponse) => void;
-  /** Resolves once the deliveries in flight are handled: await it before closing the application. */
-  settled(): Promise<void>;
+  readonly kind: "node-http";
+  /** `http.createServer(listener.handle)`. */
+  readonly handle: (req: IncomingMessage, res: ServerResponse) => void;
+  /** Resolves once the deliveries in flight are handled and their people told: await it before closing the application. */
+  readonly settled: () => Promise<void>;
 }
 
 const DEFAULT_MAX_BODY = 1024 * 1024;
@@ -34,7 +36,7 @@ function write(res: ServerResponse, { status, result }: WebhookResult): void {
 }
 
 /**
- * `http.createServer(githubWebhookListener(app, { secret }).handler)`: GitHub's `issue_comment` webhook, signed with
+ * `http.createServer(githubWebhookListener(app, { secret, writer }).handle)`: GitHub's `issue_comment` webhook, signed with
  * `X-Hub-Signature-256`, answering the pause its comment answers. Symmetric with `mcpHttpListener`, and not a
  * `@ChannelListener` (which is the application's subscriber to pause notices, outbound).
  */
@@ -56,12 +58,13 @@ export function githubWebhookListener(
       return { status: 404, result: "not-found" };
     if (req.method !== "POST") return { status: 405, result: "method-not-allowed" };
     const body = await readBody(req, limit);
-    if (body === undefined) return { status: 413, result: "too-large" };
+    if (body === undefined) return webhook.refuse({ status: 413, result: "too-large" });
     return webhook.handle({ headers: req.headers, body });
   };
 
   return {
-    handler: (req, res) => {
+    kind: "node-http",
+    handle: (req, res) => {
       const running = serve(req, res)
         .catch((error: unknown) => {
           // nothing here may reject again: an aborted client, a failed read or a throwing onError is told, never unhandled
@@ -77,6 +80,7 @@ export function githubWebhookListener(
     },
     settled: async () => {
       await Promise.allSettled([...inFlight]);
+      await webhook.settled();
     },
   };
 }

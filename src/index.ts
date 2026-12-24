@@ -4,6 +4,7 @@ export {
   GitHubReadPort,
   type CommentListing,
   type ListCommentsRequest,
+  type TeamMemberRequest,
 } from "./github-read-port.js";
 export { GitHubWritePort } from "./github-write-port.js";
 export {
@@ -29,5 +30,5 @@ export {
   type GitHubWebhookListenerOptions,
 } from "./github-webhook-listener.js";
 export { GitHubWebhook, type WebhookRequest, type WebhookResult } from "./github-webhook.js";
-export type { GitHubWebhookApp, WebhookScope } from "./webhook-app.js";
+export type { GitHubWebhookApp } from "./webhook-app.js";
 export { signatureOf } from "./signature.js";
