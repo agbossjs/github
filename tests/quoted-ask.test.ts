@@ -137,6 +137,12 @@ describe("the ids a quote shows", () => {
     expect(
       quotedAsks(`> \`\`\`\nnot a quote\n> Request id: ${NEWER}\n> see Request id: ${OLDER}`),
     ).toStrictEqual([NEWER]);
+    // a mark counts only where the line begins
+    expect(
+      quotedAsks(`> \`\`\`\nnot > a quote\n> Request id: ${NEWER}\n> see Request id: ${OLDER}`),
+    ).toStrictEqual([NEWER]);
+    // only blanks may follow the id on the card's own line
+    expect(quotedAsks(`> Request id: ${NEWER}.\n> Request id: ${OLDER}`)).toStrictEqual([OLDER]);
   });
 
   it("are every id it has when no line is the card's own: a doubt is never decided by guessing", () => {
