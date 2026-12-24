@@ -36,9 +36,9 @@ export interface ReadComment {
 }
 
 /** A command opens the typed text (blank lines before it are no matter): `/approve` or `/reject`, then what follows it. */
-const COMMAND = /^(?:[ \t]*\n)*\/(approve|reject)(?!\S)([^]*)$/u;
+const COMMAND = /^(?:[ \t]*\n)*\/(approve|reject)(?!\S)([^]*)/u;
 /** `/answer <pauseId>`, then the answer in words, to the end of the text. */
-const ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s+(\S[^]*)$/u;
+const ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s+(\S[^]*)/u;
 /** The same with no words of its own. */
 const BARE_ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s*$/u;
 /** What a command does not have after its verb: another line, or another command. */

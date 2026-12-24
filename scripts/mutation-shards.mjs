@@ -42,6 +42,10 @@ const SHARDS = {
       "tests/whole-answer.test.ts",
       "tests/card-limits.test.ts",
       "tests/nearest-card.test.ts",
+      "tests/github-groups.test.ts",
+      "tests/github-not-now.test.ts",
+      "tests/card.test.ts",
+      "tests/poll-candidates.test.ts",
     ],
   },
   // which pause a comment answers, and the poll's cursor, rotation and idempotence

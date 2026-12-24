@@ -331,4 +331,59 @@ describe("the tenants a webhook serves", () => {
     expect((await ask.say("ann", `/approve ${ask.pauseId}`)).result).toBe("no-pause");
     expect(await ask.isOpen()).toBe(true);
   });
+
+  test("membershipOf skips lookups with no groups and withDeadline aborts on deadline or early finish", async () => {
+    const { membershipOf, withDeadline } = await import("../src/membership.js");
+    const { AnswerRecorder } = await import("../src/answer-recorder.js");
+    const { PauseError } = await import("@agboss/core");
+    const controller = new AbortController();
+    const res = await membershipOf({ reader: client, signal: controller.signal }, "ann", []);
+    expect(res.isUnchecked).toBe(false);
+    expect(Object.isFrozen(res.actor)).toBe(false);
+
+    const clock = new VirtualClock();
+    let seenSignal: AbortSignal | undefined;
+    const deadlinePromise = withDeadline(clock, seconds(3), (signal) => {
+      seenSignal = signal;
+      return new Promise<string>((resolve) => {
+        signal.addEventListener("abort", () => {
+          resolve("aborted");
+        });
+      });
+    });
+    await clock.advance(seconds(3));
+    expect(await deadlinePromise).toBe("aborted");
+    expect(seenSignal?.aborted).toBe(true);
+
+    let earlySignal: AbortSignal | undefined;
+    const earlyClock = {
+      sleep: (_ms: unknown, signal?: AbortSignal) => {
+        earlySignal = signal;
+        return new Promise<void>(() => undefined);
+      },
+    };
+    await withDeadline(earlyClock, seconds(3), () => Promise.resolve("ok"));
+    expect(earlySignal?.aborted).toBe(true);
+
+    const failingReader = { isTeamMember: () => Promise.reject(new Error("down")) };
+    const boom = new PauseError.UnknownPause({ message: "gone" });
+    const { FakeApp } = await import("./support/fake-app.js");
+    const fakeApp = new FakeApp();
+    fakeApp.failures.push(boom);
+    const recorder = new AnswerRecorder(fakeApp, { reader: failingReader, clock });
+    await expect(
+      recorder.record(
+        {
+          pauseId: "a".repeat(32),
+          tenantId: "acme",
+          isOpen: true,
+          takesValue: false,
+          assigneeGroups: [FINANCE],
+        },
+        { kind: "reply", reply: "ok" },
+        "ann",
+        undefined,
+      ),
+    ).rejects.toBe(boom);
+  });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_COMMENT_LENGTH, readComment } from "../src/answer.js";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import { renderCard } from "../src/card.js";
+import { closes, fenceOf, splitComment } from "../src/typed-text.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 
 const BOT = "agboss-bot[bot]";
@@ -83,6 +84,21 @@ describe("only what the person typed is an answer", () => {
       expect(answerOf(text)).toBe(text);
     // a mark that nobody closed on its line is no code
     expect(answerOf("a ` b <pre>x</pre>")).toStrictEqual({ kind: "more-below" });
+    expect(answerOf("<pre><blockquote>nested</blockquote></pre>")).toStrictEqual({
+      kind: "only-code",
+    });
+    expect(answerOf("a<pre>unclosed")).toStrictEqual({ kind: "more-below" });
+    expect(answerOf("</pre><pre>x</pre>")).toStrictEqual({ kind: "more-below" });
+    expect(answerOf("123456789. > quoted\nwhy")).toBe("why");
+    expect(answerOf("1234567890. > not quoted")).toBe("1234567890. > not quoted");
+    expect(fenceOf("```js")).toBe("```");
+    expect(fenceOf("~~~")).toBe("~~~");
+    expect(fenceOf("```a`")).toBeUndefined();
+    expect(closes("````", "```")).toBe(true);
+    expect(closes("``", "```")).toBe(false);
+    expect(closes("~~~", "```")).toBe(false);
+    expect(splitComment("a\nb").typed).toBe("a\nb");
+    expect(answerOf("@agboss-bot-2 ten")).toBe("@agboss-bot-2 ten");
   });
 
   it("what is typed stays as it is: marks inside a line, inline code, a stray closing tag", () => {
