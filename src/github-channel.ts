@@ -98,6 +98,10 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
         const why = "its author then wrote a comment that cannot be read as one; nobody was told";
         this.#logOnce(ask.pauseId, "github.answer-taken-back", `an answer is not taken, ${why}`);
       },
+      onUnclear: () => {
+        const why = "it names no request, and more than one may be meant; nobody was told";
+        this.#logOnce(ask.pauseId, "github.answer-unclear", `an answer is not taken, ${why}`);
+      },
       onError: (error) => {
         // the message of ours names no team, person or address; another's may
         const why = error instanceof GitHubApiError ? error.message : "the lookup failed";

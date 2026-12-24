@@ -1,11 +1,19 @@
 import { ChannelOutcome, type ChannelPollOutcome, type PauseOutputOf } from "@agboss/core";
 import type { GitHubAnswerRules } from "./answer-rules.js";
-import { parseExternalRef } from "./external-ref.js";
+import { commentsOf } from "./card-thread.js";
+import { parseExternalRef, type GitHubExternalRef } from "./external-ref.js";
 import type { GitHubComment } from "./github-comment.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import { membershipOf, type Membership, type MembershipLookup } from "./membership.js";
 import { teamsNamedIn } from "./mentions.js";
-import { candidateIdOf, offeredOf, readingOf } from "./poll-candidates.js";
+import {
+  candidateIdOf,
+  namedOnly,
+  offeredOf,
+  readingOf,
+  type PollReading,
+} from "./poll-candidates.js";
+import { hasRival } from "./rival-cards.js";
 
 /** What `poll` is asked, as far as the poller reads it. */
 export interface PollRequest {
@@ -22,6 +30,8 @@ export interface PollRequest {
 export interface PollHearers {
   /** An answer was taken back by a later comment of its author. */
   readonly onTakenBack?: () => void;
+  /** An answer names no request, and another one was open too. */
+  readonly onUnclear?: () => void;
   /** GitHub could not say who is in a team. */
   readonly onError?: ((error: unknown) => void) | undefined;
 }
@@ -47,13 +57,14 @@ export async function pollThread<TTarget>(
     since: ask.askedAt,
     signal: ask.signal,
   });
-  const { candidates, isAnswerTakenBack } = readingOf(
+  const reading = readingOf(
     comments,
     { id: ref.commentId, pauseId: ask.pauseId },
     rules,
     new Set(ask.refusedCandidateIds),
   );
-  if (isAnswerTakenBack) heard.onTakenBack?.();
+  if (reading.isAnswerTakenBack) heard.onTakenBack?.();
+  const { candidates } = await clearOf(reading, ref, { reader, ask, heard });
   const offered = offeredOf(candidates, ask.attempt);
   if (offered === undefined) return waiting;
   const card = comments.find((comment) => comment.id === ref.commentId);
@@ -75,4 +86,19 @@ function authorOf(
 ): Promise<Membership> {
   const lookup = onError === undefined ? asked : { ...asked, onError };
   return membershipOf(lookup, login, teamsNamedIn(card?.body ?? ""));
+}
+
+/** `reading` with only the comments that are for this pause for sure: with another request open on the thread, those that name it. */
+async function clearOf(
+  reading: PollReading,
+  { issue, commentId }: GitHubExternalRef,
+  { reader, ask, heard }: { reader: GitHubReadPort; ask: PollRequest; heard: PollHearers },
+): Promise<PollReading> {
+  if (reading.standing.every((one) => one.isNamed)) return reading;
+  // all of them: an older request's card may not have been touched since this one was asked
+  const thread = await commentsOf(reader, issue, ask.signal);
+  const card = { id: commentId, askedAt: ask.askedAt };
+  if (thread !== undefined && !hasRival(thread, card, commentId)) return reading;
+  heard.onUnclear?.();
+  return namedOnly(reading);
 }

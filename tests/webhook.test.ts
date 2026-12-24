@@ -1,9 +1,9 @@
-import { PauseClosedReason, PauseError } from "@agboss/core";
+import { PauseClosedReason, PauseError, PauseStatus } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { days } from "@agboss/core/units";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GitHubWebhook } from "../src/index.js";
-import { PAUSE, OTHER } from "./support/asks.js";
+import { EARLIER, PAUSE, OTHER } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 import { FakeThread } from "./support/fake-thread.js";
@@ -197,6 +197,7 @@ describe("a comment", () => {
   });
 
   it("finds the pause with no id as the one whose card is the newest above the comment", async () => {
+    const first = { pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF };
     app.pauses.push({ pauseId: OTHER, tenantId: "t2", externalRef: "acme/ledger#7:comment:1800" });
     app.pauses.push({
       pauseId: "1".repeat(32),
@@ -204,12 +205,13 @@ describe("a comment", () => {
       externalRef: "acme/ledger#8:comment:1900",
     });
     app.pauses.push({ pauseId: "2".repeat(32), tenantId: "t4" });
-    await send(commentPayload({ commentId: 1850 }));
     await send(commentPayload({ commentId: 1700 }));
+    app.pauses[0] = { ...first, status: PauseStatus.Resolved, closedAt: EARLIER };
+    await send(commentPayload({ commentId: 1850 }));
     await send(commentPayload({ commentId: 1400 }));
     expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
-      [OTHER, "t2"],
       [PAUSE, "t1"],
+      [OTHER, "t2"],
     ]);
   });
 
@@ -334,6 +336,8 @@ describe("what the core says", () => {
 
 describe("binding to the delivery and the tenant", () => {
   it("takes the newest card above the comment however the listing is ordered", async () => {
+    const over = { status: PauseStatus.Resolved, closedAt: EARLIER };
+    app.pauses[0] = { pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF, ...over };
     app.pauses.unshift({
       pauseId: "6".repeat(32),
       tenantId: "t6",
@@ -343,6 +347,7 @@ describe("binding to the delivery and the tenant", () => {
       pauseId: "9".repeat(32),
       tenantId: "t9",
       externalRef: "acme/ledger#7:comment:1100",
+      ...over,
     });
     await send(commentPayload({ commentId: 1850 }));
     expect(app.resumes[0]?.request.pauseId).toBe("6".repeat(32));

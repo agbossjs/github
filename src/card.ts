@@ -2,7 +2,7 @@ import type { PauseAssignment } from "@agboss/core";
 import { fenced } from "./fence.js";
 import { mentionsOf, PEOPLE } from "./mentions.js";
 import { howToAnswer, missingInputLines, missingInputOf } from "./missing-input.js";
-import { openingOf, regionOf, withRegion } from "./marker.js";
+import { openingOf, regionIn, regionOf, withRegion } from "./marker.js";
 
 /** What a card is rendered from: the pause's ask, as `send` got it. */
 export interface CardAsk extends PauseAssignment {
@@ -75,7 +75,7 @@ export function renderCard(ask: CardAsk): string {
     `${regionOf(PEOPLE, mentionsOf(ask))}${expires}`,
     "",
     `**Status:** ${regionOf("status", OPEN_STATUS)}`,
-    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", instructionsOf(ask.input))}`,
+    `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf(CLOSED_AT, "")}${regionOf("instructions", instructionsOf(ask.input))}`,
     `Request id: \`${ask.pauseId}\``,
     "",
   ].join("\n");
@@ -84,12 +84,24 @@ export function renderCard(ask: CardAsk): string {
 export const isClosed = (body: string): boolean =>
   body.includes("<!-- agboss-state -->closed<!-- /agboss-state -->");
 
+/** The region that keeps, unseen, when the request closed. */
+const CLOSED_AT = "closed-at";
+const CLOSING = /^<!-- agboss-at:(\d+) -->$/u;
+
+/** When the request of a card closed, in milliseconds; `undefined`: it is open, or the card does not say. */
+export function closedAtOf(body: string): number | undefined {
+  const at = CLOSING.exec(regionIn(body, CLOSED_AT))?.[1];
+  return at === undefined || !isClosed(body) ? undefined : Number(at);
+}
+
 /** What a notice does to a card. */
 export interface CardUpdate {
   /** The new status line (plain text; nothing taken from the pause's own input). */
   readonly status: string;
   /** Whether the pause is over: the instructions come off and the card stays closed. */
   readonly isClosing: boolean;
+  /** When the pause closed; the first one a card is told stays. */
+  readonly closedAt?: Date | undefined;
   /** Whom the pause is for from now on; absent: nothing changed. */
   readonly assignment?: PauseAssignment;
 }
@@ -102,5 +114,7 @@ export function updatedCard(body: string, update: CardUpdate): string {
     assignment === undefined ? body : withRegion(body, PEOPLE, mentionsOf(assignment));
   const withStatus = withRegion(forWhom, "status", update.status);
   if (!update.isClosing) return withStatus;
-  return withRegion(withRegion(withStatus, "state", "closed"), "instructions", "\n");
+  const closed = withRegion(withRegion(withStatus, "state", "closed"), "instructions", "\n");
+  if (update.closedAt === undefined || regionIn(body, CLOSED_AT) !== "") return closed;
+  return withRegion(closed, CLOSED_AT, `<!-- agboss-at:${String(update.closedAt.getTime())} -->`);
 }

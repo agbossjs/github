@@ -1,7 +1,8 @@
-import { ChannelOutcomeKind } from "@agboss/core";
+import { ChannelOutcomeKind, LogLevel, type LogEntry } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GitHubChannel, type GitHubAnswerRules } from "../src/index.js";
-import { OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
+import { closedNotice, EARLIER, OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { RefundChannel, THREAD, type RefundTask } from "./support/target.js";
@@ -58,6 +59,7 @@ describe("poll", () => {
       kind: ChannelOutcomeKind.Decided,
       decision: { approved: false },
     });
+    await channel.onPauseClosed({ ...closedNotice("d1", externalRef), closedAt: EARLIER });
     const other = await posted(OTHER);
     const said = say("bob", "ok, but only half of it");
     expect(await channel.poll(pollAsk({ externalRef: other, pauseId: OTHER }))).toStrictEqual({
@@ -73,7 +75,7 @@ describe("poll", () => {
     say("alice", "/approve");
     const before = fake.requests.length;
     await channel.poll(pollAsk({ externalRef }));
-    expect(fake.requests.slice(before).map((one) => one.method)).toStrictEqual(["GET"]);
+    expect(fake.requests.slice(before).map((one) => one.method)).toStrictEqual(["GET", "GET"]);
   });
 
   it("reads the thread since the pause was asked", async () => {
@@ -176,7 +178,8 @@ describe("which comment is offered", () => {
     const first = await posted();
     say("alice", "/reject for the first");
     const second = await posted(OTHER);
-    say("bob", "/approve for the second");
+    say("bob", "/approve either, for all we know");
+    say("bob", `/approve ${OTHER} for the second`);
     say("alice", `/reject ${PAUSE} for the first, after the second card`);
     say("bob", `/approve ${"1".repeat(32)} nobody's`);
     const decisionOf = async (externalRef: string, pauseId: string, attempt: number) =>
@@ -190,6 +193,25 @@ describe("which comment is offered", () => {
     expect((await decisionOf(first, PAUSE, 3)).decision?.reason).toBe("for the first");
     expect((await decisionOf(second, OTHER, 1)).decision?.reason).toBe("for the second");
     expect((await decisionOf(second, OTHER, 2)).decision?.reason).toBe("for the second");
+  });
+
+  it("never offers a comment that names no request while an older one was open, and logs that once", async () => {
+    const entries: LogEntry[] = [];
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const client = await clientOver(fake);
+    channel = new RefundChannel(client, client, logger, new VirtualClock());
+    const first = await posted();
+    const second = await posted(OTHER);
+    const poll = (attempt: number) =>
+      channel.poll(pollAsk({ externalRef: second, pauseId: OTHER, attempt }));
+    say("alice", "/approve");
+    for (const attempt of [1, 2])
+      expect(await poll(attempt)).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    await channel.onPauseClosed(closedNotice("d1", first)); // just after the second was asked
+    expect(await poll(3)).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    expect(entries).toMatchObject([{ level: LogLevel.Warn, code: "github.answer-unclear" }]);
+    say("alice", `/approve ${OTHER} this one`);
+    expect(await poll(4)).toMatchObject({ decision: { approved: true, reason: "this one" } });
   });
 
   it("is not moved to another pause by a marker a stranger pasted", async () => {

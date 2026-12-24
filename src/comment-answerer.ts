@@ -4,7 +4,7 @@ import type { AnswerRecorder } from "./answer-recorder.js";
 import type { Verdict } from "./answer-refusal.js";
 import { isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
-import { UNCLEAR, type CommentPlace } from "./card-thread.js";
+import { SEVERAL, UNCLEAR, type CommentPlace } from "./card-thread.js";
 import type { CommentBinding } from "./comment-binding.js";
 import { isHeard } from "./eligibility.js";
 import type { Explanations } from "./explanations.js";
@@ -89,7 +89,7 @@ export class CommentAnswerer {
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
     const isMeant = person.isMeant(String(read.pauseId ?? read.quoted[0]));
-    let found: FoundPause | typeof UNCLEAR | undefined;
+    let found: FoundPause | typeof UNCLEAR | typeof SEVERAL | undefined;
     try {
       found = await this.#find(read, person.at, isMeant);
     } catch (error) {
@@ -98,25 +98,32 @@ export class CommentAnswerer {
       const { comment } = person;
       return this.checks.failed.endOf(error, { person, comment, pauseId, isTold: isMeant });
     }
-    if (found === UNCLEAR) {
-      const unclear = notClear(this.options.channel);
-      if (isMeant) this.explanations.explain(person, issueKeyOf(person.issue), unclear);
-      return unclear;
-    }
+    if (found === UNCLEAR || found === SEVERAL)
+      // an answer in words that one request alone would have taken is not lost in silence
+      return this.#unclear(person, isMeant || (found === SEVERAL && isUsable(read.answer)));
     // "thanks!" below a closed request is for nobody
     if (found === undefined || (!found.isOpen && !person.isMeant(found.pauseId)))
       return verdict(202, "no-pause");
     return this.#answerPause(found, read.answer, person, traceContext);
   }
 
+  /** Which request is meant cannot be told: nothing is recorded, and the person is asked to name it when `isTold`. */
+  #unclear(person: Commenter, isTold: boolean): Verdict {
+    const unclear = notClear(this.options.channel);
+    if (isTold) this.explanations.explain(person, issueKeyOf(person.issue), unclear);
+    return unclear;
+  }
+
   async #find(
     { pauseId, quoted }: ReadComment,
     at: CommentPlace,
     isMeant: boolean,
-  ): Promise<FoundPause | typeof UNCLEAR | undefined> {
+  ): Promise<FoundPause | typeof UNCLEAR | typeof SEVERAL | undefined> {
     if (pauseId !== undefined) return pauseById(this.app, this.options, { ...at, pauseId });
     const found = await pauseAbove(this.app, this.options, at, isMeant);
-    if (found === undefined || found === UNCLEAR) return found;
+    if (found === undefined || found === UNCLEAR || found === SEVERAL) return found;
+    // a quote of the closed one's card says that it is meant, and talk below it is for nobody
+    if (found.isBelowOpen === true && isMeant && quoted.length === 0) return UNCLEAR;
     // a quote shows text from outside too: it can only say that the nearest card is not the one meant
     return quoted.every((one) => one === found.pauseId) ? found : UNCLEAR;
   }

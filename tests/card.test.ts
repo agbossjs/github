@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OPEN_STATUS, isClosed, renderCard, updatedCard } from "../src/card.js";
+import { OPEN_STATUS, closedAtOf, isClosed, renderCard, updatedCard } from "../src/card.js";
 import { pauseIdOfCard } from "../src/marker.js";
 import {
   closedUpdate,
@@ -91,6 +91,16 @@ describe("a notice's update of the card", () => {
     expect(closed).toContain("Closed (answered) by `alice`.");
     expect(closed).not.toContain("/approve [reason]");
     expect(closed).toContain(`Request id: \`${ID}\``);
+  });
+
+  it("keeps, unseen, when it closed first", () => {
+    const at = new Date("2026-01-05T09:30:00.000Z");
+    const closed = updatedCard(open, closedUpdate({ reason: "answered", closedAt: at }));
+    expect(closedAtOf(open)).toBeUndefined();
+    expect(closedAtOf(closed)).toBe(at.getTime());
+    const again = closedUpdate({ reason: "tree-ended", closedAt: new Date(at.getTime() + 1) });
+    expect(closedAtOf(updatedCard(closed, again))).toBe(at.getTime());
+    expect(closed.replace(/<!--.*?-->/gu, "")).not.toContain(String(at.getTime()));
   });
 
   it("is never reopened by a late reminder, but takes another closing update", () => {

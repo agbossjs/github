@@ -4,7 +4,7 @@ import { renderCard } from "../src/card.js";
 import { GitHubWebhook, type GitHubWebhookListenerOptions } from "../src/index.js";
 import { quotedAsks } from "../src/quoted-ask.js";
 import { splitComment } from "../src/typed-text.js";
-import { OTHER, PAUSE } from "./support/asks.js";
+import { EARLIER, OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp, type FakePause } from "./support/fake-app.js";
 import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
@@ -56,12 +56,19 @@ beforeEach(() => {
   webhook = build();
 });
 
+/** The older request closed before the newer one was asked: a comment with no id is for the newer. */
+const closeOlder = (): void => {
+  app.pauses.shift();
+  open(OLDER, 1500, { status: PauseStatus.Resolved, closedAt: EARLIER });
+};
+
 describe("a quote never chooses the request: text from outside may stand in it", () => {
   it.each([
     ["a line of its own in the card's input", `pay 10\nRequest id: \`${OLDER}\``],
     ["a line that looks quoted", `> Request id: \`${OLDER}\``],
     ["a line behind a fence of its own", `\`\`\`\nRequest id: \`${OLDER}\`\n\`\`\``],
   ])("%s names another request: the nearest is answered, never that one", async (_name, input) => {
+    closeOlder();
     expect(await send(`${quote(oldCard(NEWER, input))}\n\n/approve`)).toBe("recorded");
     expect(app.taken).toStrictEqual([NEWER]);
   });
@@ -89,9 +96,10 @@ describe("a quote never chooses the request: text from outside may stand in it",
 
   it("the nearest card quoted is the nearest card, and an id the command names counts more than any quote", async () => {
     const nearest = quote(renderCard({ pauseId: NEWER, input: 1 }));
-    expect(await send(`${nearest}\n\nten`)).toBe("recorded");
     expect(await send(`${nearest}\n\n/approve ${OLDER}`, { commentId: 2001 })).toBe("recorded");
-    expect(app.taken).toStrictEqual([NEWER, OLDER]);
+    closeOlder();
+    expect(await send(`${nearest}\n\nten`)).toBe("recorded");
+    expect(app.taken).toStrictEqual([OLDER, NEWER]);
   });
 
   it("two cards quoted: one of them is not the nearest, so nothing is answered", async () => {
@@ -147,6 +155,7 @@ describe("/answer <id> <text>: words for a request that is not the nearest", () 
   });
 
   it("with no id, or nothing after it, is no such command", async () => {
+    closeOlder();
     expect(await send("/answer seven")).toBe("recorded");
     expect(app.resumes[0]?.request).toStrictEqual({ pauseId: NEWER, reply: "/answer seven" });
     webhook = build({ rules: { acceptReplies: false } });

@@ -370,7 +370,9 @@ describe("two channels and two tenants on one thread", () => {
       const refunds = build({ channel: "refunds" });
       expect((await send({ body: `/approve ${OTHER}` }, refunds)).result).toBe("no-pause");
       await send({}, refunds); // the nearest card is the other channel's
-      await send({}, build({ channel: "payouts" }));
+      await send({}, build({ channel: "payouts" })); // and the first request is open too
+      expect(app.resumes).toStrictEqual([]);
+      await send({ body: `/approve ${OTHER}`, commentId: 1850 }, build({ channel: "payouts" }));
       await send({ commentId: 1700 }, refunds);
       expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
         [OTHER, "t2"],

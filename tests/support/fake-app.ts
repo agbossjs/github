@@ -28,6 +28,8 @@ export interface FakePause {
   readonly isCardDeleted?: boolean;
   /** The teams it is for. */
   readonly assigneeGroups?: readonly string[];
+  /** Its card says that it closed then. */
+  readonly closedAt?: Date | undefined;
   /** What somebody edited its card to. */
   readonly cardBody?: string;
 }

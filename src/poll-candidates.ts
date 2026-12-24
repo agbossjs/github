@@ -1,7 +1,6 @@
 import { isTooLong, isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
-import { isLostCard } from "./card-thread.js";
-import { isByAnswerer, isEdited } from "./eligibility.js";
+import { isByAnswerer, isEdited, isLostCard } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
 
@@ -9,11 +8,15 @@ import { pauseIdOfCard } from "./marker.js";
 export interface PollCandidate {
   readonly comment: GitHubComment;
   readonly answer: GitHubAnswer;
+  /** Its command names the pause; else it is the pause's by its place on the thread alone. */
+  readonly isNamed: boolean;
 }
 
 /** What a poll finds on the thread. */
 export interface PollReading {
   readonly candidates: readonly PollCandidate[];
+  /** All that `candidates` are chosen from, in the order of the thread. */
+  readonly standing: readonly PollCandidate[];
   /** Somebody's answer is not offered, since they then wrote a comment that cannot be taken, and nothing usable after it. */
   readonly isAnswerTakenBack: boolean;
 }
@@ -56,7 +59,8 @@ export function readingOf(
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (read === undefined) continue;
     const answer = usableOf(comment, read);
-    if (answer !== undefined) found.push({ comment, answer });
+    if (answer !== undefined)
+      found.push({ comment, answer, isNamed: read !== UNREAD && read.pauseId !== undefined });
     // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
     else unusable.set(comment.login, comment.id);
   }
@@ -84,17 +88,24 @@ function standingOf(
   const answering = new Set(standing.map((one) => one.comment.login));
   return {
     candidates: inOfferOrder(standing),
+    standing,
     isAnswerTakenBack: found.some(
       (one) => !isAfter(unusable, one) && !answering.has(one.comment.login),
     ),
   };
 }
 
+/** `reading` without the comments that name no request: another request may be meant by them. */
+export const namedOnly = (reading: PollReading): PollReading => ({
+  ...reading,
+  candidates: inOfferOrder(reading.standing.filter((one) => one.isNamed)),
+});
+
 /** The candidates of `readingOf`. */
 export const candidatesOf = (...thread: Parameters<typeof readingOf>): readonly PollCandidate[] =>
   readingOf(...thread).candidates;
 
-const NOTHING: PollReading = { candidates: [], isAnswerTakenBack: false };
+const NOTHING: PollReading = { candidates: [], standing: [], isAnswerTakenBack: false };
 
 /** The pause that comments below this one of the channel are for; below a card that somebody edited, nobody can say. */
 const pauseBelow = (comment: GitHubComment, before: string | undefined): string | undefined =>

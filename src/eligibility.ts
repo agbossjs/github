@@ -1,5 +1,6 @@
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import type { GitHubComment } from "./github-comment.js";
+import { isOwnComment } from "./marker.js";
 
 /**
  * Whether a comment is by somebody who may be heard: a person (not a bot, not an organisation and not a program that acts
@@ -21,3 +22,7 @@ export const isEdited = ({ createdAt, updatedAt }: GitHubComment): boolean =>
  */
 export const isHeard = (comment: GitHubComment, rules: GitHubAnswerRules): boolean =>
   isByAnswerer(comment, rules) && !isEdited(comment);
+
+/** Whether a comment of the channel's own account may have been a card that somebody edited: it says nothing of a pause any more. */
+export const isLostCard = (comment: GitHubComment): boolean =>
+  isEdited(comment) && !isOwnComment(comment.body);

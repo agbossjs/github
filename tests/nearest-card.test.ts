@@ -2,8 +2,10 @@ import { PauseStatus } from "@agboss/core";
 import { days } from "@agboss/core/units";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GitHubApiError, GitHubWebhook, type GitHubWebhookListenerOptions } from "../src/index.js";
+import { renderCard, updatedCard } from "../src/card.js";
 import { openingOf } from "../src/marker.js";
-import { ASKED_AT, OTHER, PAUSE } from "./support/asks.js";
+import { replacedUpdate } from "../src/notice-update.js";
+import { ASKED_AT, EARLIER, OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp, type FakePause } from "./support/fake-app.js";
 import { CHANNEL_LOGIN, FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
@@ -49,6 +51,11 @@ const said = async (over: CommentPayload = {}) => {
   return [result, ...writer.said.map((one) => one.body)];
 };
 
+/** The older request closed before the newer one was asked: the newer one is the only one that can be meant. */
+const closeOlder = (over: Partial<FakePause> = {}): void => {
+  change(OLDER, { status: PauseStatus.Resolved, closedAt: EARLIER, ...over });
+};
+
 beforeEach(() => {
   app = new FakeApp();
   writer = new FakeWriter();
@@ -58,21 +65,21 @@ beforeEach(() => {
 
 describe("a comment that names no request is for the nearest card above it, open or closed", () => {
   it("a delivery made again to another instance never approves the older request", async () => {
+    closeOlder();
     open(NEWER, 1800);
     const delivery = signed(commentPayload(), { id: "same-delivery" });
     expect((await instance().handle(delivery)).result).toBe("recorded");
     change(NEWER, { status: PauseStatus.Resolved });
-    expect((await instance().handle(delivery)).result).toBe("already-answered");
+    change(OLDER, { status: PauseStatus.Pending });
+    expect((await instance().handle(delivery)).status).toBe(202);
     expect(recorded()).toStrictEqual([NEWER]);
   });
 
   it.each([PauseStatus.Resolved, PauseStatus.Taken])(
-    "a request that closed (%s) a moment before the comment: the person is told, and the older one stays open",
+    "a request that closed (%s) a moment before the comment, and the older one stays open: the person is asked to name one",
     async (status) => {
       open(NEWER, 1800, { status });
-      const [result, told] = await said();
-      expect(result).toBe("already-answered");
-      expect(told).toContain("already");
+      expect(await said()).toStrictEqual(["unclear", NAME_IT]);
       expect(recorded()).toStrictEqual([]);
     },
   );
@@ -94,13 +101,10 @@ describe("a comment that names no request is for the nearest card above it, open
     expect(await said({ issue: 9 })).toStrictEqual(["no-pause"]);
   });
 
-  it("reads the thread from an hour before the open request was asked, for the clocks may differ", async () => {
+  it("reads the whole thread: the card of a request that just closed may not have been touched since", async () => {
     await send();
     expect(thread.requests).toStrictEqual([
-      {
-        issue: { owner: "acme", repo: "ledger", number: 7 },
-        since: new Date(ASKED_AT.getTime() - 3_600_000),
-      },
+      { issue: { owner: "acme", repo: "ledger", number: 7 } },
     ]);
   });
 
@@ -108,6 +112,67 @@ describe("a comment that names no request is for the nearest card above it, open
     open(NEWER, 1800, { status: PauseStatus.Resolved });
     expect((await send({ body: `/approve ${OLDER}` })).result).toBe("recorded");
     expect(recorded()).toStrictEqual([OLDER]);
+  });
+});
+
+describe("a comment that names no request, when more than one may be meant (agbossjs/agboss#1628, R2)", () => {
+  /** The older request is over when the comment comes, and its card reads as `card` says. */
+  const over = (card: Partial<FakePause>): void => {
+    change(OLDER, { status: PauseStatus.Resolved, ...card });
+    open(NEWER, 1800);
+  };
+
+  it("both are open: nothing is taken, and the person is asked to name one", async () => {
+    open(NEWER, 1800);
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+    expect(recorded()).toStrictEqual([]);
+    expect((await send({ body: `/approve ${OLDER}` })).result).toBe("recorded");
+    expect(recorded()).toStrictEqual([OLDER]);
+  });
+
+  it("an answer in words is not lost in silence either, and is told once", async () => {
+    open(NEWER, 1800);
+    const webhook = instance();
+    for (const commentId of [2000, 2001])
+      expect((await send({ body: "yes, pay it", commentId }, webhook)).result).toBe("unclear");
+    await webhook.settled();
+    expect(writer.said.map((one) => one.body)).toStrictEqual([NAME_IT]);
+  });
+
+  it("the older one closed when the newer was asked, or just after: it may have been meant", async () => {
+    over({ closedAt: ASKED_AT });
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+    change(OLDER, { closedAt: new Date(ASKED_AT.getTime() + 1) });
+    expect((await send({ commentId: 2001 })).result).toBe("unclear");
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("the older one closed before the newer was asked: the newer is answered", async () => {
+    over({ closedAt: EARLIER });
+    expect((await send()).result).toBe("recorded");
+    expect(recorded()).toStrictEqual([NEWER]);
+  });
+
+  it("the older one is over and its card does not say so yet: it may have been meant", async () => {
+    over({});
+    expect((await send()).result).toBe("unclear");
+  });
+
+  it.each([
+    ["before the newer card was posted: the newer is answered", EARLIER, "recorded"],
+    ["since: it may have been meant", ASKED_AT, "unclear"],
+  ])("a closed card that does not say when was last edited %s", async (_name, editedAt, result) => {
+    over({ isCardDeleted: true });
+    const body = updatedCard(renderCard({ pauseId: OLDER, input: 1 }), replacedUpdate());
+    const at = new Date("2026-01-05T08:00:00.000Z");
+    thread.others.push({ id: 1500, body, login: CHANNEL_LOGIN, at, editedAt });
+    expect((await send()).result).toBe(result);
+  });
+
+  it("another channel's open request on the thread, asked with the same account, may be meant too", async () => {
+    closeOlder({ status: PauseStatus.Pending, channel: "payouts", closedAt: undefined });
+    open(NEWER, 1800);
+    expect((await send()).result).toBe("unclear");
   });
 });
 
@@ -174,12 +239,13 @@ describe("when the thread and the application do not agree, nothing is approved 
 
 describe("only a comment the channel recorded as a request's card is one: what others write neither hides nor chooses a request", () => {
   beforeEach(() => {
+    closeOlder();
     open(NEWER, 1800);
   });
 
   it.each([
     ["names a request nobody knows", openingOf(UNKNOWN)],
-    ["names another open request", openingOf(OLDER)],
+    ["names another request", openingOf(OLDER)],
     ["names the nearest request itself", openingOf(NEWER)],
     ["quotes a card", `> ${openingOf(OLDER)}\n> ### AGBoss needs an answer\n\nwhat is this?`],
     ["is the raw text of a card", `${openingOf(OLDER)}\n### AGBoss needs an answer`],
@@ -220,9 +286,11 @@ describe("only a comment the channel recorded as a request's card is one: what o
 
 describe("a comment answers one request, whatever instance it is delivered to", () => {
   it("never a second one, even when the card it was for is gone from the thread and the store", async () => {
+    app.pauses.length = 0;
     open(NEWER, 1800);
     expect((await send()).result).toBe("recorded");
-    app.pauses.pop(); // its card too
+    app.pauses.length = 0; // its card too
+    open(OLDER, 1500);
     expect(await said()).toStrictEqual(["unclear", NAME_IT]);
     expect(recorded()).toStrictEqual([NEWER]);
     expect((await send({ commentId: 2001 })).result).toBe("recorded"); // a new comment is a new answer
@@ -230,13 +298,15 @@ describe("a comment answers one request, whatever instance it is delivered to", 
   });
 
   it("the same one again after a failure, also when the other request was refused to it in between", async () => {
+    app.pauses.length = 0;
     open(NEWER, 1800);
     app.failures.push(new Error("store down"));
     expect((await send()).status).toBe(500);
-    const [older, newer] = [app.pauses[0], app.pauses[1]];
-    app.pauses.splice(0, 2, { ...older, pauseId: OLDER, tenantId: "t1" });
+    app.pauses.length = 0;
+    open(OLDER, 1500);
     expect((await send()).result).toBe("unclear");
-    app.pauses.push({ ...newer, pauseId: NEWER, tenantId: "t1" });
+    app.pauses.length = 0;
+    open(NEWER, 1800);
     expect((await send()).result).toBe("recorded");
     expect(recorded()).toStrictEqual([NEWER]);
   });
@@ -256,6 +326,7 @@ describe("a comment answers one request, whatever instance it is delivered to", 
     await send({ owner: "ACME" });
     expect(app.limits.keys[0]).toMatch(/^github:comment:acme\/ledger#7:2000$/u);
     expect(app.limits.keys.join(" ")).not.toContain(PAUSE);
+    closeOlder();
     open(NEWER, 1800);
     await app.clock.advance(days(6));
     expect((await send()).result).toBe("unclear");
