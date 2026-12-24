@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import type { GitHubComment } from "../src/github-comment.js";
-import { candidateIdOf, candidatesOf, offeredOf } from "../src/poll-candidates.js";
+import {
+  candidateIdOf,
+  candidatesOf,
+  hasCommandBelowClosed,
+  offeredOf,
+} from "../src/poll-candidates.js";
 import { isBelowAnother } from "../src/other-cards.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 
@@ -25,6 +30,7 @@ describe("the comments a poll may offer", () => {
   it("are found whatever order GitHub lists them in", () => {
     const comments = [
       comment(14, "bob", "/approve b"),
+      comment(9, "alice", "/approve before"),
       comment(12, "alice", "/approve a"),
       card(10, PAUSE),
       comment(13, "carol", "/reject c"),
@@ -147,6 +153,12 @@ describe("the comments a poll may offer", () => {
       candidatesOf(comments, { id, pauseId }, DEFAULT_ANSWER_RULES).map((one) => one.answer);
     expect(found(10, PAUSE)).toStrictEqual([]);
     expect(found(12, OTHER)).toStrictEqual([{ kind: "reply", reply: "why so much?" }]);
+    const selfQuoted = [card(10, PAUSE), comment(11, "alice", `${quote}\r\n\r\n/approve`)];
+    expect(
+      candidatesOf(selfQuoted, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES).map(
+        (one) => one.answer.kind,
+      ),
+    ).toStrictEqual(["decision"]);
   });
 
   it("are offered in turn, from the first, and none is none", () => {
@@ -250,5 +262,52 @@ describe("the candidates the core refused (#1569)", () => {
       ];
       expect(idsOf(list, ["12"])).toStrictEqual([13]);
     });
+  });
+});
+
+describe("hasCommandBelowClosed", () => {
+  const closedCard = (id: number, pauseId = OTHER): GitHubComment =>
+    comment(
+      id,
+      "bot",
+      `<!-- agboss-pause:${pauseId} -->\n<!-- agboss-state -->closed<!-- /agboss-state -->`,
+    );
+  const check = (comments: readonly GitHubComment[], id = 10) =>
+    hasCommandBelowClosed(comments, { id, pauseId: PAUSE }, DEFAULT_ANSWER_RULES);
+
+  it("reports a bare command below a newer closed card, regardless of list order", () => {
+    const list = [
+      comment(9, "alice", "/approve"),
+      comment(15, "bob", "/approve"),
+      closedCard(14),
+      card(10, PAUSE),
+      closedCard(8),
+    ];
+    expect(check(list)).toBe(true);
+  });
+
+  it("ignores forged closed cards, open newer cards, own closed card, blank comments, and quoted commands", () => {
+    expect(
+      check([
+        card(10, PAUSE),
+        comment(12, "mallory", closedCard(12).body),
+        comment(13, "bob", "/approve"),
+      ]),
+    ).toBe(false);
+    expect(check([card(10, PAUSE), card(12, OTHER), comment(13, "bob", "/approve")])).toBe(false);
+    expect(check([closedCard(10, PAUSE), comment(11, "bob", "/approve")])).toBe(false);
+    expect(check([closedCard(10, OTHER), comment(11, "bob", "/approve")])).toBe(false);
+    expect(check([closedCard(8), comment(9, "bob", "/approve"), card(10, PAUSE)])).toBe(false);
+    expect(check([card(10, PAUSE), closedCard(12, PAUSE), comment(13, "bob", "/approve")])).toBe(
+      false,
+    );
+    expect(check([card(10, PAUSE), closedCard(12), comment(13, "bob", "   ")])).toBe(false);
+    expect(
+      check([
+        card(10, PAUSE),
+        closedCard(12),
+        comment(13, "bob", `> Request id: \`${OTHER}\`\n\n/approve`),
+      ]),
+    ).toBe(false);
   });
 });

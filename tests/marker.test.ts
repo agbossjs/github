@@ -6,6 +6,7 @@ import {
   isRememberable,
   openingOf,
   pauseIdOfCard,
+  regionIn,
   regionOf,
   withDelivery,
   withRegion,
@@ -76,5 +77,16 @@ describe("card markers", () => {
     expect(withRegion("<!-- /agboss-status --><!-- agboss-status -->", "status", "x")).toBe(
       "<!-- /agboss-status --><!-- agboss-status -->",
     );
+  });
+
+  it("reads a named region and returns empty when it is missing", () => {
+    const card = `a ${regionOf("status", "open")} b ${regionOf("state", "x")}`;
+    expect(regionIn(card, "status")).toBe("open");
+    expect(regionIn(regionOf("status", "open"), "status")).toBe("open");
+    expect(regionIn(regionOf("status", ""), "status")).toBe("");
+    expect(regionIn("no regions", "status")).toBe("");
+    expect(regionIn("<!-- agboss-status -->open", "status")).toBe("");
+    expect(regionIn("open<!-- /agboss-status -->", "status")).toBe("");
+    expect(regionIn("<!-- /agboss-status --><!-- agboss-status -->", "status")).toBe("");
   });
 });

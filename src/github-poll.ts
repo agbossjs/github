@@ -2,9 +2,8 @@ import { ChannelOutcome, type ChannelPollOutcome, type PauseOutputOf } from "@ag
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { commentsOf } from "./card-thread.js";
 import { parseExternalRef, type GitHubExternalRef } from "./external-ref.js";
-import type { GitHubComment } from "./github-comment.js";
 import type { GitHubReadPort } from "./github-read-port.js";
-import { membershipOf, type Membership, type MembershipLookup } from "./membership.js";
+import { membershipOf } from "./membership.js";
 import { teamsNamedIn } from "./mentions.js";
 import {
   candidateIdOf,
@@ -65,25 +64,17 @@ export async function pollThread<TTarget>(
   const { candidates } = await clearOf(reading, ref, { reader, ask, heard });
   const offered = offeredOf(candidates, ask.attempt);
   if (offered === undefined) return waiting;
-  const card = comments.find((comment) => comment.id === ref.commentId);
-  const asked = { reader, signal: ask.signal, onError: heard.onError };
-  const { actor, isUnchecked } = await authorOf(offered.comment, card, asked);
+  const { actor, isUnchecked } = await membershipOf(
+    { reader, signal: ask.signal, onError: heard.onError },
+    offered.comment.login,
+    teamsNamedIn(reading.cardBody),
+  );
   const { answer } = offered;
   // a refusal of somebody GitHub did not vouch for says nothing yet: with no id the core forgets it, and asks again
   const found = isUnchecked ? { actor } : { actor, candidateId: candidateIdOf(offered.comment) };
   return answer.kind === "decision"
     ? ChannelOutcome.decided(answer.decision as PauseOutputOf<TTarget>, found)
     : ChannelOutcome.replied(answer.reply, found);
-}
-
-/** The author with the teams GitHub confirmed. A poll is not told whom the pause is for: the card says which teams to ask about. */
-function authorOf(
-  { login }: GitHubComment,
-  card: GitHubComment | undefined,
-  { onError, ...asked }: Pick<MembershipLookup, "reader" | "signal"> & PollHearers,
-): Promise<Membership> {
-  const lookup = onError === undefined ? asked : { ...asked, onError };
-  return membershipOf(lookup, login, teamsNamedIn(card?.body ?? ""));
 }
 
 /** `reading` with only the comments that are for this pause for sure: below another request's card, those that name it. */

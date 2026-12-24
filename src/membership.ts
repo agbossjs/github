@@ -15,7 +15,7 @@ export interface Membership {
 export interface MembershipLookup {
   readonly reader: Pick<GitHubReadPort, "isTeamMember">;
   readonly signal: AbortSignal;
-  readonly onError?: (error: unknown) => void;
+  readonly onError?: ((error: unknown) => void) | undefined;
 }
 
 /** Whether GitHub lists `login` in the team now; `undefined`: it did not say, which is no membership. */

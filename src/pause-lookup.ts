@@ -31,10 +31,7 @@ export interface FoundPause {
 
 /** The pause is there and its card's reference is not stored yet: a moment later the same comment can be bound to it. */
 export class CardNotStoredError extends Error {
-  constructor() {
-    super("the request's card is not stored yet");
-    this.name = "CardNotStoredError";
-  }
+  override readonly name = "CardNotStoredError";
 }
 
 export interface LookupOptions {
@@ -146,6 +143,7 @@ async function openPauses(
   options: LookupOptions,
   issue: GitHubIssueRef,
 ): Promise<readonly ChannelPause[] | undefined> {
+  // Stryker disable next-line ArrayDeclaration: any non-ChannelPause entry is dropped by isOfChannel in onlyOpenCard
   const pauses: ChannelPause[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -175,8 +173,8 @@ async function onlyOpenCard(
     return card === undefined ? [] : [card];
   });
   const [only, ...others] = cards;
-  if (others.length === 0) return only;
-  return others.every((one) => one.commentId === only?.commentId) ? UNCLEAR : SEVERAL;
+  if (only === undefined || others.length === 0) return only;
+  return others.every((one) => one.commentId === only.commentId) ? UNCLEAR : SEVERAL;
 }
 
 /**
