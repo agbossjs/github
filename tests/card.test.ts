@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { OPEN_STATUS, closedAtOf, isClosed, renderCard, updatedCard } from "../src/card.js";
+import { readComment } from "../src/answer.js";
+import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
+import { OPEN_STATUS, isClosed, renderCard, updatedCard } from "../src/card.js";
 import { pauseIdOfCard } from "../src/marker.js";
 import {
   closedUpdate,
@@ -20,7 +22,6 @@ describe("the card", () => {
     expect(pauseIdOfCard(card)).toBe(ID);
     expect(card).toContain("/approve [reason]");
     expect(card).toContain("/reject [reason]");
-    expect(card).toContain(`/approve <id> [reason]`);
     expect(card).toContain(`Request id: \`${ID}\``);
     expect(card).toContain(OPEN_STATUS);
     expect(isClosed(card)).toBe(false);
@@ -93,14 +94,22 @@ describe("a notice's update of the card", () => {
     expect(closed).toContain(`Request id: \`${ID}\``);
   });
 
-  it("keeps, unseen, when it closed first", () => {
-    const at = new Date("2026-01-05T09:30:00.000Z");
-    const closed = updatedCard(open, closedUpdate({ reason: "answered", closedAt: at }));
-    expect(closedAtOf(open)).toBeUndefined();
-    expect(closedAtOf(closed)).toBe(at.getTime());
-    const again = closedUpdate({ reason: "tree-ended", closedAt: new Date(at.getTime() + 1) });
-    expect(closedAtOf(updatedCard(closed, again))).toBe(at.getTime());
-    expect(closed.replace(/<!--.*?-->/gu, "")).not.toContain(String(at.getTime()));
+  it("prints the exact lines that answer it on a thread with other requests: copied, each names it", () => {
+    const card = renderCard(ask);
+    for (const command of ["/approve", "/reject"]) {
+      expect(card).toContain(`\`${command} ${ID}\``);
+      const read = readComment({ body: `${command} ${ID}` }, DEFAULT_ANSWER_RULES, undefined);
+      expect(read).toMatchObject({ pauseId: ID, answer: { kind: "decision" } });
+    }
+    expect(card).toContain(`\`/answer ${ID} <your answer>\``);
+  });
+
+  it("below another request asks for the id alone, and never says that a command without it is enough", () => {
+    const card = renderCard({ ...ask, isBelowAnother: true });
+    for (const line of [`/approve ${ID}`, `/reject ${ID}`, `/answer ${ID} <your answer>`])
+      expect(card).toContain(`\`${line}\``);
+    expect(card).not.toMatch(/\/(?:approve|reject|answer)(?! [0-9a-f]{32})/u);
+    expect(card).not.toContain("in your own words");
   });
 
   it("is never reopened by a late reminder, but takes another closing update", () => {

@@ -14,7 +14,7 @@ import {
   readingOf,
   type PollReading,
 } from "./poll-candidates.js";
-import { hasRival } from "./rival-cards.js";
+import { isBelowAnother } from "./other-cards.js";
 
 /** What `poll` is asked, as far as the poller reads it. */
 export interface PollRequest {
@@ -31,7 +31,7 @@ export interface PollRequest {
 export interface PollHearers {
   /** An answer was taken back by a later comment of its author. */
   readonly onTakenBack?: () => void;
-  /** An answer names no request, and another one was open too. */
+  /** An answer names no request, and its card is not the first of the thread. */
   readonly onUnclear?: () => void;
   /** GitHub could not say who is in a team. */
   readonly onError?: ((error: unknown) => void) | undefined;
@@ -86,7 +86,7 @@ function authorOf(
   return membershipOf(lookup, login, teamsNamedIn(card?.body ?? ""));
 }
 
-/** `reading` with only the comments that are for this pause for sure: with another request open on the thread, those that name it. */
+/** `reading` with only the comments that are for this pause for sure: below another request's card, those that name it. */
 async function clearOf(
   reading: PollReading,
   { issue, commentId }: GitHubExternalRef,
@@ -95,8 +95,7 @@ async function clearOf(
   if (reading.standing.every((one) => one.isNamed)) return reading;
   // all of them: an older request's card may not have been touched since this one was asked
   const thread = await commentsOf(reader, issue, ask.signal);
-  const card = { id: commentId, askedAt: ask.askedAt };
-  if (thread !== undefined && !hasRival(thread, card, commentId)) return reading;
+  if (thread !== undefined && !isBelowAnother(thread, commentId)) return reading;
   heard.onUnclear?.();
   return namedOnly(reading);
 }

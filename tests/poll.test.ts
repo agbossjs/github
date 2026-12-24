@@ -2,7 +2,7 @@ import { ChannelOutcomeKind, LogLevel, type LogEntry } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GitHubChannel, type GitHubAnswerRules } from "../src/index.js";
-import { closedNotice, EARLIER, OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
+import { ASKED_AT, closedNotice, OTHER, PAUSE, pollAsk, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { RefundChannel, THREAD, type RefundTask } from "./support/target.js";
@@ -54,15 +54,14 @@ describe("poll", () => {
 
   it("reads /reject, and a free-text reply as the person's words for the pause's interpreter", async () => {
     const externalRef = await posted();
-    say("alice", "/reject");
+    const rejected = say("alice", "/reject");
     expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
       kind: ChannelOutcomeKind.Decided,
       decision: { approved: false },
     });
-    await channel.onPauseClosed({ ...closedNotice("d1", externalRef), closedAt: EARLIER });
-    const other = await posted(OTHER);
+    const refusedCandidateIds = [String(rejected.id)];
     const said = say("bob", "ok, but only half of it");
-    expect(await channel.poll(pollAsk({ externalRef: other, pauseId: OTHER }))).toStrictEqual({
+    expect(await channel.poll(pollAsk({ externalRef, refusedCandidateIds }))).toStrictEqual({
       kind: ChannelOutcomeKind.Replied,
       reply: "ok, but only half of it",
       actor: { id: "bob" },
@@ -195,7 +194,7 @@ describe("which comment is offered", () => {
     expect((await decisionOf(second, OTHER, 2)).decision?.reason).toBe("for the second");
   });
 
-  it("never offers a comment that names no request while an older one was open, and logs that once", async () => {
+  it("never offers a comment that names no request below an older one, open or closed, and logs that once", async () => {
     const entries: LogEntry[] = [];
     const logger = { write: (entry: LogEntry) => entries.push(entry) };
     const client = await clientOver(fake);
@@ -207,11 +206,21 @@ describe("which comment is offered", () => {
     say("alice", "/approve");
     for (const attempt of [1, 2])
       expect(await poll(attempt)).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
-    await channel.onPauseClosed(closedNotice("d1", first)); // just after the second was asked
+    // over a second before the next one was asked: its reader may not have seen that
+    const closedAt = new Date(ASKED_AT.getTime() - 1000);
+    await channel.onPauseClosed({ ...closedNotice("d1", first), closedAt });
     expect(await poll(3)).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
     expect(entries).toMatchObject([{ level: LogLevel.Warn, code: "github.answer-unclear" }]);
     say("alice", `/approve ${OTHER} this one`);
     expect(await poll(4)).toMatchObject({ decision: { approved: true, reason: "this one" } });
+  });
+
+  it("the card of a second request on the thread asks for its id", async () => {
+    await posted();
+    await posted(OTHER);
+    await posted(OTHER); // sent again: its own card is found, and nothing is posted
+    const cards = fake.comments(THREAD.owner, THREAD.repo, THREAD.number).map((one) => one.body);
+    expect(cards.map((body) => body.includes("in your own words"))).toStrictEqual([true, false]);
   });
 
   it("logs a command below a newer request that closed, and not the talk there: the older one is still open", async () => {

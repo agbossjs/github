@@ -6,7 +6,6 @@ interface NoticeFacts extends PauseAssignment {
   readonly reason?: unknown;
   readonly actor?: { readonly id: string };
   readonly expiresAt?: Date;
-  readonly closedAt?: Date;
 }
 
 const when = (at: Date | undefined): string =>
@@ -22,7 +21,6 @@ const byOf = (actor: NoticeFacts["actor"]): string =>
 export const closedUpdate = (event: NoticeFacts): CardUpdate => ({
   status: `Closed (${String(event.reason)})${byOf(event.actor)}.`,
   isClosing: true,
-  closedAt: event.closedAt,
 });
 
 export const timeoutUpdate = (event: NoticeFacts): CardUpdate => ({

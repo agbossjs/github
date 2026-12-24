@@ -47,7 +47,19 @@ export function missingInputLines(ask: HoldMissingInputAskDto): readonly string[
 export const ANSWER_BELOW = "Reply in a comment below with:";
 
 /** How a person answers the ask: with what the core says it reads, a plain value or one JSON object of the missing fields. */
-export const howToAnswer = (ask: HoldMissingInputAskDto): { words: string; shape: string } => ({
-  words: `When a newer request stands below this one, write \`/answer <id> <your answer>\`. ${ANSWER_BELOW}`,
-  shape: ask.expectedReply,
-});
+export function howToAnswer(
+  { expectedReply }: HoldMissingInputAskDto,
+  pauseId: string,
+  isBelowAnother: boolean,
+): { words: string; shape: string } {
+  const command = `/answer ${pauseId}`;
+  return isBelowAnother
+    ? {
+        words: `This is not the first request on this thread, so an answer must name it. ${ANSWER_BELOW}`,
+        shape: `${command} ${expectedReply}`,
+      }
+    : {
+        words: `When another request stands below this one, write \`${command} <your answer>\`. ${ANSWER_BELOW}`,
+        shape: expectedReply,
+      };
+}

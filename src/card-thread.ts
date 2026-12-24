@@ -4,7 +4,7 @@ import type { GitHubComment } from "./github-comment.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubIssueRef } from "./issue-ref.js";
 import { pauseIdOfCard } from "./marker.js";
-import { hasRival } from "./rival-cards.js";
+import { isBelowAnother } from "./other-cards.js";
 
 /** Which request is meant cannot be told: nothing is answered. */
 export const UNCLEAR = "unclear";
@@ -35,13 +35,12 @@ const MAX_CLAIMS = 20;
  * request their words are for: the application alone lists only the open ones, and would give a comment that was meant for
  * a closed request to an older one. Anybody can write a comment that looks like a card, so one is a card only when the
  * pause it names recorded that very comment; what anybody else writes is passed over. `SEVERAL`: one is open and
- * another was open when it was asked. `UNCLEAR`: the thread cannot be read
- * whole, the open card is not on it, or a comment of the account that wrote the open card is no card we know.
+ * it is not the first request of the thread. `UNCLEAR`: the thread cannot be read whole, the open card is not on it, or a comment of the account that wrote the open card is no card we know.
  */
 export async function nearestCard<P>(
   reader: Pick<GitHubReadPort, "listComments">,
   { issue, commentId }: CommentPlace,
-  open: (RecordedCard<P> & { readonly askedAt: Date }) | undefined,
+  open: RecordedCard<P> | undefined,
   cardOf: CardOf<P>,
 ): Promise<P | typeof UNCLEAR | typeof SEVERAL | undefined> {
   const comments = await commentsOf(reader, issue);
@@ -52,9 +51,7 @@ export async function nearestCard<P>(
     .sort((a, b) => b.id - a.id);
   const nearest = await nearestOf(between, card, cardOf);
   if (open === undefined || nearest !== undefined) return nearest;
-  const asked = { id: open.commentId, askedAt: open.askedAt };
-  if (hasRival(comments, asked, commentId)) return SEVERAL;
-  return open.pause;
+  return isBelowAnother(comments, open.commentId) ? SEVERAL : open.pause;
 }
 
 /** The pause of the first of `comments` that is a card; `channelCard`: one that the channel's account wrote for sure. */
@@ -87,7 +84,7 @@ export async function commentsOf(
   signal?: AbortSignal,
 ): Promise<readonly GitHubComment[] | undefined> {
   try {
-    // all of them: the card of an older request that just closed may not have been edited yet
+    // all of them: an older request's card may not have been touched for long
     const request = { issue, ...(signal === undefined ? {} : { signal }) };
     return (await reader.listComments(request)).comments;
   } catch (error) {

@@ -4,6 +4,7 @@ import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubWritePort } from "./github-write-port.js";
 import type { GitHubIssueRef } from "./issue-ref.js";
 import { updatedCard, type CardUpdate } from "./card.js";
+import { isCardOfAnother } from "./other-cards.js";
 import { hasDelivery, isRememberable, pauseIdOfCard, withDelivery } from "./marker.js";
 
 /**
@@ -16,6 +17,18 @@ export class CardEditor {
     private readonly reader: GitHubReadPort,
     private readonly writer: GitHubWritePort,
   ) {}
+
+  /** The card of `pauseId` on `issue`, when it was posted already, and whether another request has a card there. */
+  async look(
+    issue: GitHubIssueRef,
+    pauseId: string,
+  ): Promise<{ readonly own: GitHubComment | undefined; readonly isBelowAnother: boolean }> {
+    const { comments } = await this.reader.listComments({ issue });
+    return {
+      own: comments.find((comment) => pauseIdOfCard(comment.body) === pauseId),
+      isBelowAnother: comments.some((comment) => isCardOfAnother(comment, pauseId)),
+    };
+  }
 
   /** The card of `pauseId` on `issue`; `undefined` when none was posted (or it was deleted). */
   async find(

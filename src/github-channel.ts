@@ -83,9 +83,9 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
     const issue = checkedIssueRef(this.issueOf(ask));
     const cards = this.#cards();
     // a retried send finds its own card instead of posting a second one: the pause's id is the key
+    const { own, isBelowAnother } = await cards.look(issue, ask.pauseId);
     const posted =
-      (await cards.find(issue, ask.pauseId)) ??
-      (await this.writer.createComment(issue, renderCard(ask)));
+      own ?? (await this.writer.createComment(issue, renderCard({ ...ask, isBelowAnother })));
     if (ask.replaces !== undefined)
       await cards.applyFound(issue, ask.replaces.pauseId, replacedUpdate());
     return ChannelOutcome.awaitReply({ externalRef: externalRefOf(issue, posted.id) });

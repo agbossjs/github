@@ -6,9 +6,6 @@ export const PAUSE = "0123456789abcdef0123456789abcdef";
 export const OTHER = "fedcba9876543210fedcba9876543210";
 export const ASKED_AT = new Date("2026-01-05T09:00:00.000Z");
 
-/** Before `ASKED_AT`: a request closed then was over when one asked at `ASKED_AT` was asked. */
-export const EARLIER = new Date("2026-01-05T08:59:59.999Z");
-
 const OPENED = [{ action: "opened" as const, at: ASKED_AT, target: "refund-external-task" }];
 
 /** What the core hands `send` for a pause of `RefundTask`. */

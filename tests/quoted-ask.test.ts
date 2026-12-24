@@ -4,7 +4,7 @@ import { renderCard } from "../src/card.js";
 import { GitHubWebhook, type GitHubWebhookListenerOptions } from "../src/index.js";
 import { quotedAsks } from "../src/quoted-ask.js";
 import { splitComment } from "../src/typed-text.js";
-import { EARLIER, OTHER, PAUSE } from "./support/asks.js";
+import { OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp, type FakePause } from "./support/fake-app.js";
 import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
@@ -56,10 +56,15 @@ beforeEach(() => {
   webhook = build();
 });
 
-/** The older request closed before the newer one was asked: a comment with no id is for the newer. */
-const closeOlder = (): void => {
+/** The older request is on another thread: a comment with no id is for the newer. */
+const olderElsewhere = (): void => {
   app.pauses.shift();
-  open(OLDER, 1500, { status: PauseStatus.Resolved, closedAt: EARLIER });
+  app.pauses.push({
+    pauseId: OLDER,
+    tenantId: "t1",
+    channel: "refunds",
+    externalRef: "acme/ledger#8:comment:1500",
+  });
 };
 
 describe("a quote never chooses the request: text from outside may stand in it", () => {
@@ -68,7 +73,7 @@ describe("a quote never chooses the request: text from outside may stand in it",
     ["a line that looks quoted", `> Request id: \`${OLDER}\``],
     ["a line behind a fence of its own", `\`\`\`\nRequest id: \`${OLDER}\`\n\`\`\``],
   ])("%s names another request: the nearest is answered, never that one", async (_name, input) => {
-    closeOlder();
+    olderElsewhere();
     expect(await send(`${quote(oldCard(NEWER, input))}\n\n/approve`)).toBe("recorded");
     expect(app.taken).toStrictEqual([NEWER]);
   });
@@ -97,7 +102,7 @@ describe("a quote never chooses the request: text from outside may stand in it",
   it("the nearest card quoted is the nearest card, and an id the command names counts more than any quote", async () => {
     const nearest = quote(renderCard({ pauseId: NEWER, input: 1 }));
     expect(await send(`${nearest}\n\n/approve ${OLDER}`, { commentId: 2001 })).toBe("recorded");
-    closeOlder();
+    olderElsewhere();
     expect(await send(`${nearest}\n\nten`)).toBe("recorded");
     expect(app.taken).toStrictEqual([OLDER, NEWER]);
   });
@@ -155,7 +160,7 @@ describe("/answer <id> <text>: words for a request that is not the nearest", () 
   });
 
   it("with no id, or nothing after it, is no such command", async () => {
-    closeOlder();
+    olderElsewhere();
     expect(await send("/answer seven")).toBe("recorded");
     expect(app.resumes[0]?.request).toStrictEqual({ pauseId: NEWER, reply: "/answer seven" });
     webhook = build({ rules: { acceptReplies: false } });

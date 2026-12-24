@@ -6,11 +6,9 @@ import type {
 } from "../../src/index.js";
 import { parseExternalRef } from "../../src/external-ref.js";
 import { issueKeyOf } from "../../src/issue-ref.js";
-import { renderCard, updatedCard } from "../../src/card.js";
 import { openingOf } from "../../src/marker.js";
-import { closedUpdate } from "../../src/notice-update.js";
 import { ASKED_AT } from "./asks.js";
-import type { FakeApp, FakePause } from "./fake-app.js";
+import type { FakeApp } from "./fake-app.js";
 import { written } from "./webhook.js";
 
 const threadOf = (issue: ListCommentsRequest["issue"]): string => issueKeyOf(issue).toLowerCase();
@@ -22,8 +20,6 @@ interface Written {
   readonly at?: Date;
   readonly login?: string;
   readonly isEdited?: boolean;
-  /** When it was edited last; default, when it was: a minute after it was written. */
-  readonly editedAt?: Date;
 }
 
 /** The account the channel writes its cards with. */
@@ -65,7 +61,7 @@ export class FakeThread {
       return [
         {
           id: ref.commentId,
-          body: one.cardBody ?? cardOf(one),
+          body: one.cardBody ?? openingOf(one.pauseId),
           at: one.askedAt,
           login: CHANNEL_LOGIN,
         },
@@ -82,29 +78,13 @@ export class FakeThread {
   }
 }
 
-/** The card as the channel wrote it, and edited it when the pause closed. */
-const cardOf = ({ pauseId, closedAt }: FakePause): string =>
-  closedAt === undefined
-    ? openingOf(pauseId)
-    : updatedCard(
-        renderCard({ pauseId, input: 1 }),
-        closedUpdate({ reason: "answered", closedAt }),
-      );
-
-const commentOf = ({
-  id,
-  body,
-  login = "mallory",
-  isEdited,
-  editedAt,
-  at = ASKED_AT,
-}: Written): GitHubComment => ({
+const commentOf = ({ id, body, login = "mallory", isEdited }: Written): GitHubComment => ({
   id,
   body,
   login,
   authorType: "User",
   association: "MEMBER",
-  createdAt: at.toISOString(),
-  updatedAt: (editedAt ?? new Date(at.getTime() + (isEdited === true ? 60_000 : 0))).toISOString(),
+  createdAt: ASKED_AT.toISOString(),
+  updatedAt: new Date(ASKED_AT.getTime() + (isEdited === true ? 60_000 : 0)).toISOString(),
   isViaApp: false,
 });

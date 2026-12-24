@@ -162,22 +162,17 @@ async function openPauses(
   return undefined;
 }
 
-/** An open pause's card above the comment, and when the pause was asked. */
-interface OpenCard extends RecordedCard<FoundPause> {
-  readonly askedAt: Date;
-}
-
 /** The one open card above the comment, as the application recorded it; `SEVERAL`: more; `UNCLEAR`: two pauses claim it, or there are too many to read. */
 async function onlyOpenCard(
   app: GitHubWebhookApp,
   options: LookupOptions,
   request: CommentPlace,
-): Promise<OpenCard | typeof UNCLEAR | typeof SEVERAL | undefined> {
+): Promise<RecordedCard<FoundPause> | typeof UNCLEAR | typeof SEVERAL | undefined> {
   const listed = await openPauses(app, options, request.issue);
   if (listed === undefined) return UNCLEAR;
   const cards = listed.flatMap((one) => {
     const card = isOfChannel(one, options) ? recordedCard(one, request) : undefined;
-    return card === undefined ? [] : [{ ...card, askedAt: one.askedAt }];
+    return card === undefined ? [] : [card];
   });
   const [only, ...others] = cards;
   if (others.length === 0) return only;
@@ -187,7 +182,7 @@ async function onlyOpenCard(
 /**
  * The pause a comment with no id answers: the one whose card is the nearest above it, open or closed, so that words written
  * for a request that has just closed, or delivered twice, never reach an older one (`nearestCard`). `UNCLEAR` when that
- * cannot be told, `SEVERAL` when another request was open together with the open one. `isMeant`: the comment is for the channel, so it is looked at on a thread with no open request too, to say
+ * cannot be told, `SEVERAL` when the open one is not the first request of the thread. `isMeant`: the comment is for the channel, so it is looked at on a thread with no open request too, to say
  * that its request is closed.
  */
 export async function pauseAbove(
