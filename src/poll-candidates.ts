@@ -1,4 +1,4 @@
-import { isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
+import { isTooLong, isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { isLostCard } from "./card-thread.js";
 import { isByAnswerer, isEdited } from "./eligibility.js";
@@ -27,7 +27,7 @@ export interface PollReading {
  * (`refused`, the pause's `refusedCandidateIds`, #1569) is not a candidate: it is dropped before the newest reply is
  * picked, so a refused reply never hides an older one by another author that may be answered; but it still supersedes
  * what its own author said before it: that person's earlier comments are not offered (a replaced answer is not applied).
- * So does a comment that cannot be taken (something stands below the answer, it is in a code block, or it was edited): it
+ * So does a comment that cannot be taken (something stands below the answer, it is in a code block, too long or edited): it
  * may correct what its author said before, and any doubt means that nothing is offered.
  */
 export function readingOf(
@@ -55,12 +55,21 @@ export function readingOf(
     }
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (read === undefined) continue;
-    const { answer } = read;
-    if (isUsable(answer) && !isEdited(comment)) found.push({ comment, answer });
+    const answer = usableOf(comment, read);
+    if (answer !== undefined) found.push({ comment, answer });
     // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
     else unusable.set(comment.login, comment.id);
   }
   return standingOf(found, refusedBefore, unusable);
+}
+
+/** The answer a comment is; `undefined`: it cannot be taken. */
+function usableOf(
+  comment: GitHubComment,
+  read: ReadComment | typeof UNREAD,
+): GitHubAnswer | undefined {
+  if (read === UNREAD || isEdited(comment)) return undefined;
+  return isUsable(read.answer) ? read.answer : undefined;
 }
 
 /** What still stands of `found`: `refused` and `unusable` have the last such comment of each author, which supersedes what is before it. */
@@ -99,15 +108,20 @@ const NONE_REFUSED: ReadonlySet<string> = new Set();
  */
 export const candidateIdOf = (comment: GitHubComment): string => String(comment.id);
 
+/** It says nothing now, and may have taken back what its author said before: it was edited, or is too long to be read. */
+const UNREAD = "unread";
+
 /** What `comment` says to the pause `pauseId`, when its author is heard and it is meant for it; `botLogin` wrote the card. */
 function readFor(
   comment: GitHubComment,
   { positional, pauseId }: { readonly positional: string | undefined; readonly pauseId: string },
   rules: GitHubAnswerRules,
   botLogin: string,
-): ReadComment | undefined {
-  const read = isByAnswerer(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
-  if (read === undefined) return undefined;
+): ReadComment | typeof UNREAD | undefined {
+  if (!isByAnswerer(comment, rules)) return undefined;
+  const read = readComment(comment, rules, botLogin);
+  if (read === undefined)
+    return positional === pauseId && (isEdited(comment) || isTooLong(comment)) ? UNREAD : undefined;
   const isPositional =
     positional === pauseId && read.quoted.every((quotedId) => quotedId === pauseId);
   const isMeant = read.pauseId === undefined ? isPositional : read.pauseId === pauseId;

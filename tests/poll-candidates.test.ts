@@ -91,6 +91,27 @@ describe("the comments a poll may offer", () => {
       expect(found([...list, comment(14, "alice", "amount: 20")])).toStrictEqual([14]);
     });
 
+    it("a comment that reads as nothing now takes back too, when it was edited or is too long", () => {
+      const commandsOnly = { ...DEFAULT_ANSWER_RULES, acceptReplies: false };
+      const words = comment(12, "alice", "Reject, the sum is wrong");
+      const of = (first: string, later: GitHubComment, rules = DEFAULT_ANSWER_RULES) => {
+        const list = [card(10, PAUSE), comment(11, "alice", first), later];
+        return ids(candidatesOf(list, { id: 10, pauseId: PAUSE }, rules));
+      };
+      expect(of("/approve", words, commandsOnly)).toStrictEqual([11]);
+      expect(of("/approve", { ...words, updatedAt }, commandsOnly)).toStrictEqual([]);
+      const long = comment(12, "alice", `no, not 12 ${"x".repeat(8000)}`);
+      expect(of("amount: 12", long)).toStrictEqual([]);
+      // a long quote with no words of theirs says nothing
+      expect(of("amount: 12", comment(12, "alice", `> ${"x".repeat(9000)}`))).toStrictEqual([11]);
+    });
+
+    it("an edited comment below another request's card takes nothing back from this one", () => {
+      const elsewhere = { ...comment(13, "alice", ""), updatedAt };
+      const list = [comment(11, "alice", "/approve"), card(12, OTHER), elsewhere];
+      expect(found(list)).toStrictEqual([11]);
+    });
+
     it("words of a program with the person's token take nothing back", () => {
       const robot = { ...comment(12, "alice", "```\nlog\n```"), isViaApp: true };
       expect(found([comment(11, "alice", "amount: 12"), robot])).toStrictEqual([11]);

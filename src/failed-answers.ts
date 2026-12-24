@@ -1,4 +1,4 @@
-import type { Clock } from "@agboss/core";
+import { ValidationError, type Clock } from "@agboss/core";
 import { channelRefusalOf, ChannelRefusalReason } from "@agboss/core/channel-transport";
 import { verdictOf, type Verdict } from "./answer-refusal.js";
 import type { Explanations } from "./explanations.js";
@@ -24,6 +24,9 @@ export interface FailedComment {
   readonly isTold: boolean;
 }
 
+/** How many repositories are remembered; past it one may be reported again. */
+const REPOSITORIES_LIMIT = 10_000;
+
 /** A refusal for good is the same at any time. */
 const ANY_TIME = new Date(0);
 
@@ -35,6 +38,9 @@ export function isPersonRefused(error: unknown): boolean {
 
 /** How an answer ends that the lookup or the core did not take, by the comment's own age: the same at every delivery. */
 export class FailedAnswers {
+  /** The repositories nobody named a tenant for, as reported. */
+  readonly #noTenant = new Set<string>();
+
   constructor(
     private readonly clock: Pick<Clock, "now">,
     private readonly explanations: Explanations,
@@ -46,6 +52,7 @@ export class FailedAnswers {
    * one that a redelivery may mend, its person told as well.
    */
   endOf(error: unknown, { person, comment, pauseId, isTold }: FailedComment): Verdict {
+    if (error instanceof ValidationError.TenantRequired) return this.#withoutTenant(error, person);
     const answeredAt = new Date(comment.createdAt);
     const refusal = channelRefusalOf(error, { answeredAt, now: this.clock.now() });
     if (refusal === undefined || refusal.mayPass === true) {
@@ -58,5 +65,15 @@ export class FailedAnswers {
     this.onError(error);
     if (isTold) this.explanations.tellUnconfirmed(person, comment.id, verdict);
     return { status: verdict.status, result: verdict.result };
+  }
+  /** `resolveTenantId` names no tenant for the repository, so it has no request of ours: reported once, and nobody is told. */
+  #withoutTenant(error: unknown, { issue }: Addressee): Verdict {
+    const repository = `${issue.owner}/${issue.repo}`.toLowerCase();
+    if (!this.#noTenant.has(repository)) {
+      if (this.#noTenant.size >= REPOSITORIES_LIMIT) this.#noTenant.clear();
+      this.#noTenant.add(repository);
+      this.onError(error);
+    }
+    return { status: 202, result: "no-pause" };
   }
 }

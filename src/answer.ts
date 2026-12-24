@@ -73,6 +73,10 @@ function commandOf(text: string): TypedCommand | undefined {
   };
 }
 
+/** Whether a person typed more than is read: it answers nothing, and what it says is not known. */
+export const isTooLong = ({ body }: Pick<GitHubComment, "body">): boolean =>
+  splitComment(body).typed.length > MAX_COMMENT_LENGTH;
+
 /**
  * What a comment says, or `undefined` when it answers nothing: a comment of the channel itself, or one whose typed text
  * is blank, too long, or free text where replies are not accepted. Only what the person typed is read: the quotes and code

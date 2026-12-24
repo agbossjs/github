@@ -2,9 +2,16 @@
  * A review for a GitHub team, on a real application: the core takes the answer only of a person the channel verified, and the
  * channel asks GitHub at the time of the answer. Whatever goes wrong there makes no member.
  */
-import { Channel, Injectable, PauseStatus, type PauseAssignee } from "@agboss/core";
+import {
+  Channel,
+  Injectable,
+  LogLevel,
+  PauseStatus,
+  type LogEntry,
+  type PauseAssignee,
+} from "@agboss/core";
 import { findChannelPauses } from "@agboss/core/channel-transport";
-import { testWith, type TestApp } from "@agboss/core/testing";
+import { testWith, VirtualClock, type TestApp } from "@agboss/core/testing";
 import { days, seconds } from "@agboss/core/units";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 import {
@@ -19,6 +26,7 @@ import {
   type TeamMemberRequest,
 } from "../src/index.js";
 import type { LookupOptions } from "../src/pause-lookup.js";
+import { pollAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { ReviewTask, askReview, groupApplication } from "./support/group-application.js";
@@ -220,6 +228,19 @@ describe("a team GitHub says nothing of has no member", () => {
   });
 });
 
+describe("a repository the application names no tenant for", () => {
+  test("has no request: a command there is acknowledged, its writer told nothing false, and the operator told once", async ({
+    app,
+  }) => {
+    const ask = await asked(app, undefined, { resolveTenantId: () => undefined });
+    for (const body of ["/approve", `/approve ${ask.pauseId}`, "just talk"])
+      expect(await ask.say("ann", body)).toMatchObject({ status: 202, result: "no-pause" });
+    expect(await ask.isOpen()).toBe(true);
+    expect(await ask.told()).toStrictEqual([]);
+    expect(ask.errors).toHaveLength(1);
+  });
+});
+
 describe("a team by poll", () => {
   const poll = async (
     assignees: readonly PauseAssignee[],
@@ -254,6 +275,22 @@ describe("a team by poll", () => {
         return ask.isOpen();
       })
       .toBe(false);
+  });
+
+  test("a team that is gone is logged once for the pause, by a channel with a logger", async ({
+    app,
+  }) => {
+    const ask = await asked(app, [{ group: FINANCE }]);
+    const externalRef = `acme/ledger#7:comment:${String(comments()[0]?.id)}`;
+    fake.add(THREAD, { login: "ann", body: "/approve" });
+    const entries: LogEntry[] = [];
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const channel = new ReviewGitHub(client, client, logger, new VirtualClock());
+    for (const attempt of [1, 2])
+      await channel.poll(pollAsk({ pauseId: ask.pauseId, externalRef, attempt }) as never);
+    expect(entries).toMatchObject([{ level: LogLevel.Warn, code: "github.team-unchecked" }]);
+    expect(entries[0]?.message).toContain("does not exist, or the token cannot see it");
+    expect(entries[0]?.message).not.toMatch(/finance|\bann\b/u);
   });
 
   test("another person's is not, whatever team somebody writes into the card", async ({

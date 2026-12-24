@@ -21,6 +21,7 @@ import { CardEditor } from "./card-editor.js";
 import { renderCard } from "./card.js";
 import { externalRefOf, parseExternalRef } from "./external-ref.js";
 import { pollThread } from "./github-poll.js";
+import { GitHubApiError } from "./github-api-error.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubWritePort } from "./github-write-port.js";
 import { checkedIssueRef, type GitHubIssueRef } from "./issue-ref.js";
@@ -34,8 +35,8 @@ import {
   timeoutUpdate,
 } from "./notice-update.js";
 
-/** How many pauses are remembered as logged; past it one may be logged again. */
-const TAKEN_BACK_LIMIT = 10_000;
+/** How many log entries are remembered; past it one may be written again. */
+const LOGGED_LIMIT = 10_000;
 
 /** What a channel tells `issueOf`: the pause and what it asks. */
 export interface GitHubAsk<TTarget> {
@@ -56,14 +57,14 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
   /** What the webhook and the poll verify of a person: membership of a team, asked at the time of the answer. It names no organisation. */
   readonly verifies: ChannelVerifies = { groups: true };
 
-  /** The pauses whose answer was logged as taken back, by this instance. */
-  readonly #takenBack = new Set<string>();
+  /** What this instance logged of its polls: every poll of a pause meets the same again. */
+  readonly #logged = new Set<string>();
 
   constructor(
     protected readonly writer: GitHubWritePort,
     protected readonly reader: GitHubReadPort,
     /**
-     * Where a notice that names no card, and a poll that passes over an answer, say so (`deps: [..., Logger, Clock]`, both);
+     * Where a notice that names no card, and a poll that passes over an answer or cannot ask about a team, say so (`deps: [..., Logger, Clock]`, both);
      * absent: they say nothing.
      */
     protected readonly logger?: Logger,
@@ -92,8 +93,20 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
 
   /** NAT-free mode: reads the thread through the read-only port; never writes there. */
   poll(ask: ChannelPollAsk<TTarget>): Promise<ChannelPollOutcome<TTarget>> {
-    return pollThread<TTarget>(this.reader, ask, this.answerRules(), () => {
-      this.#logTakenBack(ask.pauseId);
+    return pollThread<TTarget>(this.reader, ask, this.answerRules(), {
+      onTakenBack: () => {
+        const why = "its author then wrote a comment that cannot be read as one; nobody was told";
+        this.#logOnce(ask.pauseId, "github.answer-taken-back", `an answer is not taken, ${why}`);
+      },
+      onError: (error) => {
+        // the message of ours names no team, person or address; another's may
+        const why = error instanceof GitHubApiError ? error.message : "the lookup failed";
+        this.#logOnce(
+          ask.pauseId,
+          "github.team-unchecked",
+          `nobody of its team can answer: ${why}`,
+        );
+      },
     });
   }
 
@@ -125,13 +138,13 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
     return new CardEditor(this.reader, this.writer);
   }
 
-  /** Once for a pause: every poll finds the same comments. The log has no word of them. */
-  #logTakenBack(pauseId: string): void {
-    if (this.#takenBack.has(pauseId)) return;
-    if (this.#takenBack.size >= TAKEN_BACK_LIMIT) this.#takenBack.clear();
-    this.#takenBack.add(pauseId);
-    const message = `pause ${pauseId}: an answer is not taken, its author then wrote a comment that cannot be read as one; nobody was told`;
-    this.#log(LogLevel.Warn, "github.answer-taken-back", message);
+  /** Once for a pause and a message, without a word of a comment. */
+  #logOnce(pauseId: string, code: string, what: string): void {
+    const message = `pause ${pauseId}: ${what}`;
+    if (this.#logged.has(message)) return;
+    if (this.#logged.size >= LOGGED_LIMIT) this.#logged.clear();
+    this.#logged.add(message);
+    this.#log(LogLevel.Warn, code, message);
   }
 
   #log(level: LogLevel, code: string, message: string): void {
