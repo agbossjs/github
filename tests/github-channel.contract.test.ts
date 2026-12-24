@@ -34,8 +34,12 @@ const LOGINS = {
   [TransportUser.Unauthorized]: "mallory",
 } as const;
 
-/** Told of an answer that may be recorded yet: the contract's `told()` is of answers refused, and this is none. */
-const NOT_RECORDED = "This was not recorded. Please comment again.";
+/**
+ * Told of a comment that failed and may be recorded: GitHub never sends one again by itself, so its writer must hear of it at once.
+ * The contract has a vendor that repeats it, and nobody told until its time is up.
+ */
+const NOT_KNOWN =
+  "We do not know whether your answer was saved. Look at the card before you answer again.";
 
 const isOffCard = (answer: TransportAnswer): boolean =>
   answer.delivery === TransportDelivery.OffCard;
@@ -80,8 +84,11 @@ channelTransportContract({
         const issue = isOffCard(answer) ? ELSEWHERE : THREAD;
         const said = { login: LOGINS[answer.user], body: commentOf(answer) };
         const { id } = fake.add(issue, said);
-        return signed(commentPayload({ ...said, commentId: id, issue: issue.number }));
+        return signed(
+          commentPayload({ ...said, commentId: id, issue: issue.number, at: clock.now() }),
+        );
       },
+      redelivery: (request) => request, // GitHub stamps no delivery
       handle: async (request) => {
         const { status } = await webhook.handle(request);
         await webhook.settled(); // its person was told
@@ -100,7 +107,7 @@ channelTransportContract({
         fake
           .comments("acme", "ledger", THREAD.number)
           .map((one) => one.body)
-          .filter((body) => body.startsWith(NOTE_OPENING) && !body.includes(NOT_RECORDED)),
+          .filter((body) => body.startsWith(NOTE_OPENING) && !body.includes(NOT_KNOWN)),
       upstreamEdits: (pauseId) =>
         cardsOf(pauseId).reduce((sum, one) => sum + (fake.edits.get(one.id) ?? 0), 0),
       isReplaced: (pauseId) =>

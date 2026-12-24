@@ -131,14 +131,14 @@ describe("a person is told each new reason", () => {
     app.failures.push(new Error("down"), new Error("down"), new Error("down"));
     for (const login of ["alice", "bob", "alice"]) await send({ login });
     expect(await told()).toStrictEqual([
-      "@alice This was not recorded. Please comment again.",
-      "@bob This was not recorded. Please comment again.",
+      "@alice We do not know whether your answer was saved. Look at the card before you answer again.",
+      "@bob We do not know whether your answer was saved. Look at the card before you answer again.",
     ]);
   });
 });
 
 describe("a comment that is delivered again later counts only while it stands", () => {
-  const redeliver = async (body: string, meanwhile: () => void, after = minutes(5)) => {
+  const redeliver = async (body: string, meanwhile: () => void, after = minutes(4)) => {
     app.failures.push(new Error("down"));
     const delivery = signed(commentPayload({ body }), { id: "d1" });
     expect((await webhook.handle(delivery)).status).toBe(500);
@@ -172,6 +172,14 @@ describe("a comment that is delivered again later counts only while it stands", 
   it("GitHub does not say: nothing is recorded, and it may be sent again", async () => {
     const refuse = () => thread.failures.push(new Error("GitHub down"));
     expect((await redeliver(`/approve ${PAUSE}`, refuse)).status).toBe(500);
+    expect(app.taken).toStrictEqual([]);
+  });
+
+  it("GitHub does not say, more than five minutes later: it is let go, and its writer told", async () => {
+    const refuse = () => thread.failures.push(new Error("GitHub down"));
+    const late = await redeliver(`/approve ${PAUSE}`, refuse, minutes(6));
+    expect(late).toStrictEqual({ status: 200, result: "unconfirmed" });
+    expect((await told()).at(-1)).toContain("We could not confirm your answer.");
     expect(app.taken).toStrictEqual([]);
   });
 

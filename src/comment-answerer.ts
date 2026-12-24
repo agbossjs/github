@@ -8,6 +8,7 @@ import { UNCLEAR, type CommentPlace } from "./card-thread.js";
 import type { CommentBinding } from "./comment-binding.js";
 import { isHeard } from "./eligibility.js";
 import type { Explanations } from "./explanations.js";
+import type { FailedAnswers } from "./failed-answers.js";
 import type { GitHubComment } from "./github-comment.js";
 import { issueKeyOf } from "./issue-ref.js";
 import { pauseAbove, pauseById, type FoundPause, type LookupOptions } from "./pause-lookup.js";
@@ -49,6 +50,7 @@ export class CommentAnswerer {
     private readonly checks: {
       readonly binding: CommentBinding;
       readonly standing: StandingComment;
+      readonly failed: FailedAnswers;
     },
     private readonly recorder: AnswerRecorder,
   ) {}
@@ -92,8 +94,9 @@ export class CommentAnswerer {
       found = await this.#find(read, person.at, isMeant);
     } catch (error) {
       // whether the thread has an ask of ours is not known: only a comment meant for the bot is told
-      if (isMeant) this.explanations.tellLost(person, read.pauseId, error);
-      throw error;
+      const { pauseId } = read;
+      const { comment } = person;
+      return this.checks.failed.endOf(error, { person, comment, pauseId, isTold: isMeant });
     }
     if (found === UNCLEAR) {
       const unclear = notClear(this.options.channel);
@@ -130,16 +133,13 @@ export class CommentAnswerer {
       if (isMeant || found.takesValue) this.explanations.explain(person, found.pauseId, told);
       return told;
     }
-    try {
-      const told = await this.#record(found, answer, person, traceContext);
-      if (told.result === "recorded") this.explanations.recovered();
-      else if (isMeant && told.text !== undefined)
-        this.explanations.explain(person, found.pauseId, told);
-      return told;
-    } catch (error) {
-      this.explanations.tellLost(person, found.pauseId, error);
-      throw error;
-    }
+    const { pauseId } = found;
+    const told = await this.#record(found, answer, person, traceContext).catch((error: unknown) =>
+      this.checks.failed.endOf(error, { person, comment: person.comment, pauseId, isTold: true }),
+    );
+    if (told.result === "recorded") this.explanations.recovered();
+    else if (isMeant && told.text !== undefined) this.explanations.explain(person, pauseId, told);
+    return told;
   }
 
   async #record(

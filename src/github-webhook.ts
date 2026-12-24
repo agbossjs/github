@@ -1,11 +1,13 @@
 import { Clock, RateLimitRepository, type W3CTraceContext } from "@agboss/core";
 import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
+import { UNCONFIRMED } from "./answer-refusal.js";
 import { AnswerRecorder } from "./answer-recorder.js";
 import { CommentAnswerer, type AnswererOptions } from "./comment-answerer.js";
 import { CommentBinding } from "./comment-binding.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
 import { Explanations } from "./explanations.js";
+import { FailedAnswers } from "./failed-answers.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
 import { PersonTeller } from "./person-teller.js";
@@ -53,9 +55,12 @@ const LEDGER_SIZE = 10_000;
 const reply = (status: number, result: string): WebhookResult => ({ status, result });
 const REPLAYED = reply(200, "replayed");
 
-/** What a redelivery may still change: the store was down, or the request was not found (its card may not be stored yet). */
+/**
+ * What a redelivery may still change: the store was down, or the request was not found (its card may not be stored yet). One that is
+ * let go is sent again only when somebody presses Redeliver, and then it is tried again.
+ */
 const isUnsettled = ({ status, result }: WebhookResult): boolean =>
-  status >= 500 || result === "no-pause";
+  status >= 500 || result === "no-pause" || result === UNCONFIRMED;
 
 /** What a second copy of a delivery is told once the first has ended: a repeat, unless there is nothing to repeat. */
 const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ? first : REPLAYED);
@@ -64,7 +69,7 @@ const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ?
  * The signed-webhook half of the channel: the delivery as GitHub sent it in, the pause answered (or the delivery
  * refused) out. Order matters and is fixed: the signature over the raw bytes first — nothing of an unsigned request is
  * read, remembered or answered but a 401 —, then the delivery id (a repeated one is never handled twice), then the event. An answer is
- * recorded with `app.enqueueResume` and a worker goes on with it: a 200 says that it is durable, or can never be taken.
+ * recorded with `app.enqueueResume` and a worker goes on with it: a 200 says that it is durable, can never be taken, or could not be confirmed in time.
  * Built on an instance whose recorded answers nobody continues, it throws.
  */
 export class GitHubWebhook {
@@ -89,9 +94,10 @@ export class GitHubWebhook {
     const rules = answerRulesOf(settings.rules);
     const { reader } = settings;
     const binding = new CommentBinding(app.resolve(RateLimitRepository));
-    const checks = { binding, standing: new StandingComment(reader, clock) };
     const explanations = new Explanations(this.#teller);
     const onError = (error: unknown): void => settings.onError?.(error);
+    const failed = new FailedAnswers(clock, explanations, onError);
+    const checks = { binding, standing: new StandingComment(reader, clock), failed };
     const recorder = new AnswerRecorder(app, { reader, clock, onError });
     this.#answerer = new CommentAnswerer(app, settings, rules, explanations, checks, recorder);
   }

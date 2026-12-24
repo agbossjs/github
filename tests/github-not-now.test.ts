@@ -1,5 +1,5 @@
 /** An answer this instance cannot take now and another one may (`mayPass`): never acknowledged, and its person is told what to do. */
-import { ExecutionError } from "@agboss/core";
+import { ExecutionError, PauseError } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { seconds } from "@agboss/core/units";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -13,7 +13,10 @@ import { commentPayload, SECRET, signed } from "./support/webhook.js";
 
 const NOTE = "<!-- agboss-note -->\n@alice ";
 const NOT_NOW =
-  "Your answer cannot be taken right now and was not recorded. Please comment again in a few minutes.";
+  "We could not check your answer, and GitHub does not send it again by itself. Look at the card before you answer again.";
+const NOT_KNOWN =
+  "We do not know whether your answer was saved. Look at the card before you answer again.";
+const UNCONFIRMED = "We could not confirm your answer. Look at the card before you answer again.";
 const UNCHECKED =
   "I could not check whether you may answer this request, so nothing was recorded. Please comment again.";
 const otherBuild = () =>
@@ -24,6 +27,7 @@ let writer: FakeWriter;
 let thread: FakeThread;
 let clock: VirtualClock;
 let webhook: GitHubWebhook;
+const errors: unknown[] = [];
 
 function start(assigneeGroups?: readonly string[]): void {
   app = new FakeApp();
@@ -42,9 +46,11 @@ function start(assigneeGroups?: readonly string[]): void {
     writer,
     reader: thread,
     channel: "github",
+    onError: (error) => errors.push(error),
   });
 }
 beforeEach(() => {
+  errors.length = 0;
   start();
 });
 const told = async () => {
@@ -64,7 +70,44 @@ describe("an answer another instance may take", () => {
     expect(app.taken).toStrictEqual([PAUSE]);
   });
 
-  it("is recorded from a new comment as well, as its text asks for", async () => {
+  it("is let go when it is five minutes old: a 200, `onError` is told, and its writer reads the second text once", async () => {
+    app.failures.push(otherBuild(), otherBuild(), otherBuild(), otherBuild());
+    const delivery = signed(commentPayload({ at: clock.now() }), { id: "d-1" });
+    expect((await webhook.handle(delivery)).status).toBe(500);
+    await clock.advance(seconds(299));
+    expect((await webhook.handle(delivery)).status).toBe(500);
+    expect(errors).toHaveLength(2);
+    await clock.advance(seconds(1));
+    const late = { status: 200, result: "unconfirmed" };
+    // somebody presses Redeliver once more: it is tried again, and nothing more is said
+    expect([await webhook.handle(delivery), await webhook.handle(delivery)]).toEqual([late, late]);
+    expect(errors).toHaveLength(4);
+    expect(await told()).toStrictEqual([`${NOTE}${NOT_NOW}`, `${NOTE}${UNCONFIRMED}`]);
+    expect(await webhook.handle(delivery)).toStrictEqual({ status: 200, result: "recorded" });
+  });
+
+  it("plain talk that no lookup could place is let go too, and told nothing", async () => {
+    app.findPauses = () => Promise.reject(new Error("store down"));
+    const delivery = signed(commentPayload({ body: "nice weather", at: clock.now() }));
+    expect((await webhook.handle(delivery)).status).toBe(500);
+    await clock.advance(seconds(301));
+    expect((await webhook.handle(delivery)).result).toBe("unconfirmed");
+    expect(await told()).toStrictEqual([]);
+  });
+
+  it("a permit that failed says nothing of the person: they are not told that they may not answer", async () => {
+    const cause = new Error("the directory is down");
+    app.failures.push(new PauseError.PermissionDenied({ message: "permitAnswer failed", cause }));
+    expect((await webhook.handle(signed(commentPayload()))).status).toBe(500);
+    expect(await told()).toStrictEqual([`${NOTE}${NOT_NOW}`]);
+  });
+
+  it("no text says that the answer was not taken, or asks for another", () => {
+    for (const text of [NOT_NOW, NOT_KNOWN, UNCONFIRMED])
+      expect(text).not.toMatch(/not (?:taken|recorded|accepted)|comment again|refused|try again/iu);
+  });
+
+  it("is recorded from a new comment as well", async () => {
     app.failures.push(otherBuild());
     await webhook.handle(signed(commentPayload({ commentId: 2000 })));
     const again = await webhook.handle(signed(commentPayload({ commentId: 2001 })));
@@ -81,7 +124,6 @@ describe("a team GitHub does not answer about in time", () => {
           reject(new Error("aborted"));
         });
       });
-    const { PauseError } = await import("@agboss/core");
     app.failures.push(new PauseError.PermissionDenied({ message: "x" }));
     let isDone = false;
     const handled = webhook.handle(signed(commentPayload())).finally(() => (isDone = true));

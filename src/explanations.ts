@@ -1,4 +1,4 @@
-import { lostTextOf, type Verdict } from "./answer-refusal.js";
+import type { Verdict } from "./answer-refusal.js";
 import { issueKeyOf } from "./issue-ref.js";
 import type { Addressee, PersonTeller } from "./person-teller.js";
 import { SaidNotes } from "./said-notes.js";
@@ -31,14 +31,27 @@ export class Explanations {
     });
   }
 
-  /** Asks to comment again, once for the person and the request in this outage; `pauseId` absent: only the thread is known. */
-  tellLost(person: Addressee, pauseId: string | undefined, error: unknown): void {
-    const thread = `${person.login} ${issueKeyOf(person.issue)}`;
-    const ask = pauseId === undefined ? thread : `${person.login} ${pauseId}`;
+  /**
+   * Says that an answer failed, each text once for the person and the request in this outage; `pauseId` absent: only the thread is
+   * known.
+   */
+  tellLost(person: Addressee, pauseId: string | undefined, text: string): void {
+    const thread = `${person.login} ${issueKeyOf(person.issue)} ${text}`;
+    const ask = pauseId === undefined ? thread : `${person.login} ${pauseId} ${text}`;
     if (this.#lost.has(ask) || this.#lost.has(thread)) return;
     this.#lost.add(ask);
-    this.teller.tell(person, lostTextOf(error), () => {
+    this.teller.tell(person, text, () => {
       this.#lost.remove(ask);
+    });
+  }
+
+  /** Says that a comment is not tried again, once for the comment. */
+  tellUnconfirmed(person: Addressee, commentId: number, { text = "" }: Verdict): void {
+    const comment = `${issueKeyOf(person.issue)} comment ${String(commentId)}`;
+    if (this.#explained.has(comment)) return;
+    this.#explained.add(comment);
+    this.teller.tell(person, text, () => {
+      this.#explained.remove(comment);
     });
   }
 

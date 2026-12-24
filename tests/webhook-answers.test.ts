@@ -87,7 +87,7 @@ describe("the application the webhook starts on", () => {
 });
 
 const closed = { pauseId: PAUSE, tenantId: "t1" };
-const ANSWERED = "This request was already answered. This comment changed nothing.";
+const ANSWERED = "This request was already answered.";
 const GONE = "This request is closed.";
 const UNFIT = "This request does not take that answer.";
 
@@ -270,7 +270,7 @@ describe("two asks on one thread", () => {
   });
 });
 
-const LOST = `${NOTE}This was not recorded. Please comment again.`;
+const LOST = `${NOTE}We do not know whether your answer was saved. Look at the card before you answer again.`;
 const down = () => new Error("store down");
 
 describe("an answer that is lost for a reason of ours is never lost in silence, nor told over and over", () => {
@@ -323,10 +323,12 @@ describe("an answer that is lost for a reason of ours is never lost in silence, 
 });
 
 describe("an answer that could not be recorded", () => {
-  it("is a 500, and the person is asked to comment again, for GitHub does not send it again by itself", async () => {
+  it("is a 500, and the person is told to look at the card, for GitHub does not send it again by itself", async () => {
     app.failures.push(new Error("store down"));
     expect((await send()).status).toBe(500);
-    expect(await told()).toStrictEqual([`${NOTE}This was not recorded. Please comment again.`]);
+    expect(await told()).toStrictEqual([
+      `${NOTE}We do not know whether your answer was saved. Look at the card before you answer again.`,
+    ]);
   });
 
   it("a comment whose pause could not be looked up is a 500 and told nothing: it may be for nobody", async () => {

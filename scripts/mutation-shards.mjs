@@ -14,6 +14,7 @@ const SHARDS = {
       "src/comment-answerer.ts",
       "src/unusable-answer.ts",
       "src/explanations.ts",
+      "src/failed-answers.ts",
       "src/standing-comment.ts",
       "src/addressed.ts",
       "src/typed-text.ts",

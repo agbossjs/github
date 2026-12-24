@@ -169,8 +169,6 @@ describe("a missing input asked on GitHub, on a real application", () => {
     await clock.advance(seconds(31));
     await expect.poll(() => runs).toBeGreaterThan(0);
     expect(await ask.comment(2, `/approve ${ask.pauseId}`)).toBe("already-answered");
-    expect((await ask.told())[0]).toContain(
-      "This request was already answered. This comment changed nothing.",
-    );
+    expect((await ask.told())[0]).toContain("This request was already answered.");
   });
 });

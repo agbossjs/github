@@ -1,7 +1,8 @@
 import type { Clock, W3CTraceContext } from "@agboss/core";
 import { seconds } from "@agboss/core/units";
-import { REFUSED, refusalOf, UNCHECKED, type Verdict } from "./answer-refusal.js";
+import { UNCHECKED, type Verdict } from "./answer-refusal.js";
 import type { GitHubAnswer } from "./answer.js";
+import { isPersonRefused } from "./failed-answers.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import { membershipOf, withDeadline, type Membership } from "./membership.js";
 import type { FoundPause } from "./pause-lookup.js";
@@ -24,7 +25,7 @@ export class AnswerRecorder {
     private readonly options: RecorderOptions,
   ) {}
 
-  /** What came of it; throws what a later comment may mend. */
+  /** What came of it; throws what the core refused or could not record (`FailedAnswers`). */
   async record(
     pause: FoundPause,
     answer: GitHubAnswer,
@@ -45,9 +46,8 @@ export class AnswerRecorder {
       );
       return { status: 200, result: "recorded" };
     } catch (error) {
-      const refusal = refusalOf(error);
-      if (refusal === undefined) throw error;
-      return isUnchecked && refusal.result === REFUSED ? UNCHECKED : refusal;
+      if (isUnchecked && isPersonRefused(error)) return UNCHECKED;
+      throw error;
     }
   }
 
