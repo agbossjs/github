@@ -111,6 +111,15 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     expect(card).toContain(`\`\`\`text\n/answer ${PAUSE} ${INPUT.expectedReply}\n\`\`\``);
   });
 
+  it.each([
+    ["an expected entry that is nothing", [null]],
+    ["one entry of another shape beside a right one", [...INPUT.expected, { field: "b" }]],
+  ])("another ask with %s is shown as it is, and takes a command", (_name, expected) => {
+    const card = renderCard({ pauseId: PAUSE, input: { ...INPUT, expected } });
+    expect(card).toContain("/approve");
+    expect(card).toContain('"workflow": "refund-flow"');
+  });
+
   it("takes a person's free-text answer by poll, as their words for the pause's interpreter", async () => {
     const sent = (await channel.send(sendAsk as never)) as { externalRef: string };
     fake.add(THREAD, { login: "alice", body: "the amount is 12 euros" });
