@@ -53,6 +53,7 @@ channelTransportContract({
     app,
     clock,
     channel: channelName,
+    isTenantNamed,
   }: ChannelTransportContext): Promise<ChannelTransportHarness> {
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
@@ -63,7 +64,7 @@ channelTransportContract({
       secrets: [SECRET],
       clock,
       channel: channelName,
-      allTenants: true,
+      ...(isTenantNamed ? { allTenants: true } : {}),
     });
     const cardsOf = (pauseId: string) =>
       fake.comments("acme", "ledger", 7).filter((one) => pauseIdOfCard(one.body) === pauseId);
