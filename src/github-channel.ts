@@ -34,6 +34,9 @@ import {
   timeoutUpdate,
 } from "./notice-update.js";
 
+/** How many pauses are remembered as logged; past it one may be logged again. */
+const TAKEN_BACK_LIMIT = 10_000;
+
 /** What a channel tells `issueOf`: the pause and what it asks. */
 export interface GitHubAsk<TTarget> {
   readonly pauseId: string;
@@ -53,10 +56,16 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
   /** What the webhook and the poll verify of a person: membership of a team, asked at the time of the answer. It names no organisation. */
   readonly verifies: ChannelVerifies = { groups: true };
 
+  /** The pauses whose answer was logged as taken back, by this instance. */
+  readonly #takenBack = new Set<string>();
+
   constructor(
     protected readonly writer: GitHubWritePort,
     protected readonly reader: GitHubReadPort,
-    /** Where a notice that names no card says so (`deps: [..., Logger, Clock]`, both); absent: it says nothing. */
+    /**
+     * Where a notice that names no card, and a poll that passes over an answer, say so (`deps: [..., Logger, Clock]`, both);
+     * absent: they say nothing.
+     */
     protected readonly logger?: Logger,
     protected readonly clock?: Clock,
   ) {}
@@ -81,9 +90,11 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
     return ChannelOutcome.awaitReply({ externalRef: externalRefOf(issue, posted.id) });
   }
 
-  /** NAT-free mode: reads the thread through the read-only port; never writes. */
+  /** NAT-free mode: reads the thread through the read-only port; never writes there. */
   poll(ask: ChannelPollAsk<TTarget>): Promise<ChannelPollOutcome<TTarget>> {
-    return pollThread<TTarget>(this.reader, ask, this.answerRules());
+    return pollThread<TTarget>(this.reader, ask, this.answerRules(), () => {
+      this.#logTakenBack(ask.pauseId);
+    });
   }
 
   async onPauseClosed(event: ChannelPauseClosedEvent<TTarget>): Promise<void> {
@@ -114,6 +125,20 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
     return new CardEditor(this.reader, this.writer);
   }
 
+  /** Once for a pause: every poll finds the same comments. The log has no word of them. */
+  #logTakenBack(pauseId: string): void {
+    if (this.#takenBack.has(pauseId)) return;
+    if (this.#takenBack.size >= TAKEN_BACK_LIMIT) this.#takenBack.clear();
+    this.#takenBack.add(pauseId);
+    const message = `pause ${pauseId}: an answer is not taken, its author then wrote a comment that cannot be read as one; nobody was told`;
+    this.#log(LogLevel.Warn, "github.answer-taken-back", message);
+  }
+
+  #log(level: LogLevel, code: string, message: string): void {
+    if (this.logger === undefined || this.clock === undefined) return;
+    this.logger.write({ level, code, message, time: this.clock.now() });
+  }
+
   /** The card is the comment the pause's `externalRef` names, on any instance; a pause with none has no card to edit. */
   async #edit(
     event: { readonly pauseId: string; readonly deliveryId: string; readonly externalRef?: string },
@@ -121,13 +146,8 @@ export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> 
   ): Promise<void> {
     const ref = parseExternalRef(event.externalRef);
     if (ref === undefined) {
-      if (this.logger !== undefined && this.clock !== undefined)
-        this.logger.write({
-          level: LogLevel.Info,
-          code: "github.notice-without-card",
-          message: `pause ${event.pauseId}: its notice names no GitHub card, nothing edited`,
-          time: this.clock.now(),
-        });
+      const message = `pause ${event.pauseId}: its notice names no GitHub card, nothing edited`;
+      this.#log(LogLevel.Info, "github.notice-without-card", message);
       return;
     }
     await this.#cards().apply(

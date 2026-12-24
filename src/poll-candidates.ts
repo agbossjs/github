@@ -11,6 +11,13 @@ export interface PollCandidate {
   readonly answer: GitHubAnswer;
 }
 
+/** What a poll finds on the thread. */
+export interface PollReading {
+  readonly candidates: readonly PollCandidate[];
+  /** Somebody's answer is not offered, since they then wrote a comment that cannot be taken, and nothing usable after it. */
+  readonly isAnswerTakenBack: boolean;
+}
+
 /**
  * The comments after a pause's card that answer it, in the order they are offered. A comment belongs to the pause
  * of the nearest card above it written by the card's own author (another card of ours starts the next pause's
@@ -23,17 +30,18 @@ export interface PollCandidate {
  * So does a comment that cannot be taken (something stands below the answer, it is in a code block, or it was edited): it
  * may correct what its author said before, and any doubt means that nothing is offered.
  */
-export function candidatesOf(
+export function readingOf(
   comments: readonly GitHubComment[],
   card: { readonly id: number; readonly pauseId: string },
   rules: GitHubAnswerRules,
   refused: ReadonlySet<string> = NONE_REFUSED,
-): readonly PollCandidate[] {
+): PollReading {
   const own = comments.find((comment) => comment.id === card.id);
-  if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
+  if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return NOTHING;
   const found: PollCandidate[] = [];
   let positional: string | undefined = card.pauseId;
-  const supersededBefore = new Map<string, number>();
+  const refusedBefore = new Map<string, number>();
+  const unusable = new Map<string, number>();
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
@@ -42,7 +50,7 @@ export function candidatesOf(
     }
     if (refused.has(candidateIdOf(comment))) {
       // refused, it still is what this person said last: what they said before is superseded
-      supersededBefore.set(comment.login, comment.id);
+      refusedBefore.set(comment.login, comment.id);
       continue;
     }
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
@@ -50,12 +58,34 @@ export function candidatesOf(
     const { answer } = read;
     if (isUsable(answer) && !isEdited(comment)) found.push({ comment, answer });
     // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
-    else supersededBefore.set(comment.login, comment.id);
+    else unusable.set(comment.login, comment.id);
   }
-  return inOfferOrder(
-    found.filter((one) => one.comment.id > (supersededBefore.get(one.comment.login) ?? 0)),
-  );
+  return standingOf(found, refusedBefore, unusable);
 }
+
+/** What still stands of `found`: `refused` and `unusable` have the last such comment of each author, which supersedes what is before it. */
+function standingOf(
+  found: readonly PollCandidate[],
+  refused: ReadonlyMap<string, number>,
+  unusable: ReadonlyMap<string, number>,
+): PollReading {
+  const isAfter = (before: ReadonlyMap<string, number>, { comment }: PollCandidate) =>
+    comment.id > (before.get(comment.login) ?? 0);
+  const standing = found.filter((one) => isAfter(refused, one) && isAfter(unusable, one));
+  const answering = new Set(standing.map((one) => one.comment.login));
+  return {
+    candidates: inOfferOrder(standing),
+    isAnswerTakenBack: found.some(
+      (one) => !isAfter(unusable, one) && !answering.has(one.comment.login),
+    ),
+  };
+}
+
+/** The candidates of `readingOf`. */
+export const candidatesOf = (...thread: Parameters<typeof readingOf>): readonly PollCandidate[] =>
+  readingOf(...thread).candidates;
+
+const NOTHING: PollReading = { candidates: [], isAnswerTakenBack: false };
 
 /** The pause that comments below this one of the channel are for; below a card that somebody edited, nobody can say. */
 const pauseBelow = (comment: GitHubComment, before: string | undefined): string | undefined =>
