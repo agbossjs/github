@@ -42,7 +42,8 @@ export function readComment(
   comment: Pick<GitHubComment, "body">,
   rules: GitHubAnswerRules,
 ): ReadComment | undefined {
-  const { body } = comment;
+  // GitHub's web form ends its lines with CR LF
+  const body = comment.body.replaceAll("\r\n", "\n");
   if (body.length > MAX_COMMENT_LENGTH || body.trim() === "" || isOwnComment(body))
     return undefined;
   const read = commandOf(body);

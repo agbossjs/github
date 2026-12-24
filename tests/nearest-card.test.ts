@@ -1,0 +1,253 @@
+import { PauseStatus } from "@agboss/core";
+import { days } from "@agboss/core/units";
+import { beforeEach, describe, expect, it } from "vitest";
+import { GitHubApiError, GitHubWebhook, type GitHubWebhookListenerOptions } from "../src/index.js";
+import { openingOf } from "../src/marker.js";
+import { ASKED_AT, OTHER, PAUSE } from "./support/asks.js";
+import { FakeApp, type FakePause } from "./support/fake-app.js";
+import { FakeThread } from "./support/fake-thread.js";
+import { FakeWriter } from "./support/fake-writer.js";
+import { commentPayload, SECRET, signed, type CommentPayload } from "./support/webhook.js";
+
+/** Pay 50,000: the older request, card 1500. */
+const OLDER = PAUSE;
+/** Pay 10: the newer one, card 1800. */
+const NEWER = OTHER;
+const NOTE = "<!-- agboss-note -->\n@alice ";
+const NAME_IT = `${NOTE}I cannot tell which request you mean, so nothing was recorded. Please name it: \`/approve <id>\` or \`/reject <id>\`, with the id on its card.`;
+
+let app: FakeApp;
+let writer: FakeWriter;
+let thread: FakeThread;
+/** A webhook as another instance, or the same after a restart, has it: with a memory of its own. */
+const instance = (extra: Partial<GitHubWebhookListenerOptions> = {}): GitHubWebhook =>
+  new GitHubWebhook(app, {
+    secrets: [SECRET],
+    channel: "refunds",
+    writer,
+    reader: thread,
+    ...extra,
+  });
+const open = (pauseId: string, card: number, over: Partial<FakePause> = {}): void => {
+  const externalRef = `acme/ledger#7:comment:${String(card)}`;
+  app.pauses.push({ pauseId, tenantId: "t1", channel: "refunds", externalRef, ...over });
+};
+const change = (pauseId: string, over: Partial<FakePause>): void => {
+  const at = app.pauses.findIndex((one) => one.pauseId === pauseId);
+  app.pauses[at] = { pauseId, tenantId: "t1", ...app.pauses[at], ...over };
+};
+const send = (over: CommentPayload = {}, to = instance()) =>
+  to.handle(signed(commentPayload(over)));
+const recorded = (): readonly string[] => app.resumes.map((one) => one.request.pauseId);
+const said = async (over: CommentPayload = {}) => {
+  const webhook = instance();
+  const { result } = await send(over, webhook);
+  await webhook.settled();
+  return [result, ...writer.said.map((one) => one.body)];
+};
+
+beforeEach(() => {
+  app = new FakeApp();
+  writer = new FakeWriter();
+  thread = new FakeThread(app);
+  open(OLDER, 1500);
+});
+
+describe("a comment that names no request is for the nearest card above it, open or closed", () => {
+  it("a delivery made again to another instance never approves the older request", async () => {
+    open(NEWER, 1800);
+    const delivery = signed(commentPayload(), { id: "same-delivery" });
+    expect((await instance().handle(delivery)).result).toBe("recorded");
+    change(NEWER, { status: PauseStatus.Resolved });
+    expect((await instance().handle(delivery)).result).toBe("closed");
+    expect(recorded()).toStrictEqual([NEWER]);
+  });
+
+  it.each([PauseStatus.Resolved, PauseStatus.Taken, PauseStatus.Cancelled])(
+    "a request that closed (%s) a moment before the comment: the person is told, and the older one stays open",
+    async (status) => {
+      open(NEWER, 1800, { status });
+      expect(await said()).toStrictEqual([
+        "closed",
+        `${NOTE}This request is already answered or closed.`,
+      ]);
+      expect(recorded()).toStrictEqual([]);
+    },
+  );
+
+  it("free text below a closed request is for nobody: nothing is read, recorded or said", async () => {
+    open(NEWER, 1800, { status: PauseStatus.Resolved });
+    expect(await said({ body: "thanks!" })).toStrictEqual(["no-pause"]);
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("the only request of the thread is closed: a command is told so, free text costs no call to GitHub", async () => {
+    change(OLDER, { status: PauseStatus.Cancelled });
+    expect((await said({ body: "nice weather" }))[0]).toBe("no-pause");
+    expect(thread.requests).toHaveLength(0);
+    expect((await said())[0]).toBe("closed");
+  });
+
+  it("a thread with no card at all answers nothing and says nothing", async () => {
+    expect(await said({ issue: 9 })).toStrictEqual(["no-pause"]);
+  });
+
+  it("reads the thread from an hour before the open request was asked, for the clocks may differ", async () => {
+    await send();
+    expect(thread.requests).toStrictEqual([
+      {
+        issue: { owner: "acme", repo: "ledger", number: 7 },
+        since: new Date(ASKED_AT.getTime() - 3_600_000),
+      },
+    ]);
+  });
+
+  it("the older request is still answered by its id", async () => {
+    open(NEWER, 1800, { status: PauseStatus.Resolved });
+    expect((await send({ body: `/approve ${OLDER}` })).result).toBe("recorded");
+    expect(recorded()).toStrictEqual([OLDER]);
+  });
+});
+
+describe("when the thread and the application do not agree, nothing is approved and the person is asked to name the request", () => {
+  it("the card of the newest open request was deleted", async () => {
+    open(NEWER, 1800, { isCardDeleted: true });
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+  });
+
+  it("the only card was deleted", async () => {
+    change(OLDER, { isCardDeleted: true });
+    expect((await said())[0]).toBe("unclear");
+  });
+
+  it("somebody wrote a comment that looks like the older request's card", async () => {
+    open(NEWER, 1800);
+    thread.others.push({ id: 1900, body: `${openingOf(OLDER)}\n### AGBoss needs an answer` });
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("a card of no request we know is another channel's: nothing is said", async () => {
+    thread.others.push({ id: 1900, body: openingOf("1".repeat(32)) });
+    expect(await said()).toStrictEqual(["no-pause"]);
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("a card written after the comment changes nothing", async () => {
+    thread.others.push({ id: 2001, body: openingOf("1".repeat(32)) });
+    expect((await send()).result).toBe("recorded");
+  });
+
+  it("the thread has more comments than can be read; free text is told nothing", async () => {
+    const tooMany = (): Error => new GitHubApiError("more comments than a listing reads", 200);
+    thread.failures.push(tooMany(), tooMany());
+    expect(await said({ body: "nice weather" })).toStrictEqual(["unclear"]);
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+  });
+
+  it("GitHub does not answer: a failure, and the same delivery is handled when it comes again", async () => {
+    thread.failures.push(new GitHubApiError("down", 502));
+    const webhook = instance();
+    const delivery = signed(commentPayload(), { id: "d1" });
+    expect((await webhook.handle(delivery)).status).toBe(500);
+    expect((await webhook.handle(delivery)).result).toBe("recorded");
+  });
+});
+
+describe("a comment answers one request, whatever instance it is delivered to", () => {
+  it("never a second one, even when the card it was for is gone from the thread and the store", async () => {
+    open(NEWER, 1800);
+    expect((await send()).result).toBe("recorded");
+    app.pauses.pop();
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+    expect(recorded()).toStrictEqual([NEWER]);
+    expect((await send({ commentId: 2001 })).result).toBe("recorded"); // a new comment is a new answer
+    expect(recorded()).toStrictEqual([NEWER, OLDER]);
+  });
+
+  it("the same one again after a failure, also when the other request was refused to it in between", async () => {
+    open(NEWER, 1800);
+    app.failures.push(new Error("store down"));
+    expect((await send()).status).toBe(500);
+    const [older, newer] = [app.pauses[0], app.pauses[1]];
+    app.pauses.splice(0, 2, { ...older, pauseId: OLDER, tenantId: "t1" });
+    expect((await send()).result).toBe("unclear");
+    app.pauses.push({ ...newer, pauseId: NEWER, tenantId: "t1" });
+    expect((await send()).result).toBe("recorded");
+    expect(recorded()).toStrictEqual([NEWER, NEWER]);
+  });
+
+  it("two deliveries at once are bound to the same request", async () => {
+    const results = await Promise.all([send(), send()]);
+    expect(results.map((one) => one.result)).toStrictEqual(["recorded", "recorded"]);
+  });
+
+  it("a store that cannot say what the comment answered is a failure, and nothing is recorded", async () => {
+    app.limits.failures.push(new Error("store down"));
+    expect((await send()).status).toBe(500);
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("is remembered for a week, by the thread in any case, and never with the id that may answer", async () => {
+    await send({ owner: "ACME" });
+    expect(app.limits.keys[0]).toMatch(/^github:comment:acme\/ledger#7:2000$/u);
+    expect(app.limits.keys.join(" ")).not.toContain(PAUSE);
+    open(NEWER, 1800);
+    await app.clock.advance(days(6));
+    expect((await send()).result).toBe("unclear");
+    await app.clock.advance(days(1));
+    expect((await send()).result).toBe("recorded");
+  });
+});
+
+describe("a request whose card's reference is not stored yet", () => {
+  it("is a failure the person is told of, and the same delivery is taken when it comes again", async () => {
+    app.pauses.length = 0;
+    app.pauses.push({ pauseId: OLDER, tenantId: "t1", channel: "refunds" });
+    thread.others.push({ id: 1500, body: openingOf(OLDER) });
+    const webhook = instance();
+    for (const body of ["/approve", `/approve ${OLDER}`]) {
+      const delivery = signed(commentPayload({ body }), { id: body });
+      const before = { ...app.pauses[0], pauseId: OLDER, tenantId: "t1" };
+      expect((await webhook.handle(delivery)).status).toBe(500);
+      change(OLDER, { externalRef: "acme/ledger#7:comment:1500" });
+      expect((await webhook.handle(delivery)).result).toBe("recorded");
+      app.pauses[0] = before;
+    }
+  });
+
+  it("a comment that found no request is not remembered as handled", async () => {
+    const [older] = app.pauses.splice(0, 1);
+    const webhook = instance();
+    const delivery = signed(commentPayload(), { id: "d1" });
+    expect((await webhook.handle(delivery)).result).toBe("no-pause");
+    if (older !== undefined) app.pauses.push(older);
+    expect((await webhook.handle(delivery)).result).toBe("recorded");
+  });
+});
+
+describe("what GitHub delivers", () => {
+  it("lines that end in CR LF, as its web form writes them: a command keeps its reason", async () => {
+    await send({ body: "/approve looks good\r\n\r\nThanks" });
+    expect(app.resumes[0]?.request).toStrictEqual({
+      pauseId: OLDER,
+      decision: { approved: true, reason: "looks good" },
+    });
+  });
+
+  it("a bare command with a second line is a command, not free text", async () => {
+    await send({ body: "/approve\r\n\r\nLooks good" });
+    expect(app.resumes[0]?.request).toStrictEqual({
+      pauseId: OLDER,
+      decision: { approved: true },
+    });
+  });
+
+  it("a comment an app wrote with a person's token is not that person's answer", async () => {
+    const payload = JSON.parse(commentPayload()) as { comment: object };
+    payload.comment = { ...payload.comment, performed_via_github_app: { id: 1, slug: "agent" } };
+    expect((await instance().handle(signed(JSON.stringify(payload)))).result).toBe("refused");
+    payload.comment = { ...payload.comment, performed_via_github_app: null };
+    expect((await instance().handle(signed(JSON.stringify(payload)))).result).toBe("recorded");
+  });
+});

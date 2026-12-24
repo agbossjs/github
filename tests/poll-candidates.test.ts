@@ -13,6 +13,7 @@ const comment = (id: number, login: string, body: string): GitHubComment => ({
   association: "MEMBER",
   createdAt: at,
   updatedAt: at,
+  isViaApp: false,
 });
 const card = (id: number, pauseId: string): GitHubComment =>
   comment(id, "bot", `<!-- agboss-pause:${pauseId} -->\ncard`);

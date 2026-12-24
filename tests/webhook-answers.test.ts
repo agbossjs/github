@@ -6,6 +6,7 @@ import type { GitHubWebhookSettings } from "../src/github-webhook.js";
 import { GitHubWebhook, githubWebhookListener, type GitHubWebhookApp } from "../src/index.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 import { post, serve } from "./support/http.js";
 import { THREAD } from "./support/target.js";
@@ -16,6 +17,7 @@ const NOTE = "<!-- agboss-note -->\n@alice ";
 
 let app: FakeApp;
 let writer: FakeWriter;
+let thread: FakeThread;
 let errors: unknown[];
 let webhook: GitHubWebhook;
 
@@ -24,6 +26,7 @@ const build = (extra: Partial<GitHubWebhookSettings> = {}): GitHubWebhook =>
     secrets: [SECRET],
     clock: new VirtualClock(),
     writer,
+    reader: thread,
     onError: (error) => errors.push(error),
     ...extra,
   });
@@ -42,6 +45,7 @@ const deferred = () => {
 beforeEach(() => {
   app = new FakeApp();
   writer = new FakeWriter();
+  thread = new FakeThread(app);
   errors = [];
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD, channel: "refunds" });
   webhook = build();
@@ -52,10 +56,12 @@ describe("the application the webhook starts on", () => {
     const old = { listPauses: () => Promise.resolve({ items: [] }), resume: () => undefined };
     const bad = old as Partial<GitHubWebhookApp> as GitHubWebhookApp;
     const clock = new VirtualClock();
-    expect(() => new GitHubWebhook(bad, { secrets: [SECRET], clock, writer })).toThrow(
-      "needs app.enqueueResume (@agboss/core 0.1.4 or newer)",
-    );
-    expect(() => githubWebhookListener(bad, { secret: SECRET, clock, writer })).toThrow(TypeError);
+    expect(
+      () => new GitHubWebhook(bad, { secrets: [SECRET], clock, writer, reader: thread }),
+    ).toThrow("needs app.enqueueResume (@agboss/core 0.1.4 or newer)");
+    expect(() =>
+      githubWebhookListener(bad, { secret: SECRET, clock, writer, reader: thread }),
+    ).toThrow(TypeError);
   });
 });
 
@@ -195,16 +201,17 @@ describe("two channels and two tenants on one thread", () => {
   });
 
   it.each([false, true])(
-    "each webhook answers only its channel's pause, by position and by name (a listing that does not filter: %s)",
+    "each webhook answers only its channel's pause: the nearest card's, and one comment never both (a listing that does not filter: %s)",
     async (isSloppy) => {
       app.isSloppy = isSloppy;
       const refunds = build({ channel: "refunds" });
       expect((await send({ body: `/approve ${OTHER}` }, refunds)).result).toBe("no-pause");
-      await send({}, refunds);
+      await send({}, refunds); // the nearest card is the other channel's
       await send({}, build({ channel: "payouts" }));
+      await send({ commentId: 1700 }, refunds);
       expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
-        [PAUSE, "t1"],
         [OTHER, "t2"],
+        [PAUSE, "t1"],
       ]);
     },
   );
@@ -215,7 +222,7 @@ describe("two channels and two tenants on one thread", () => {
       tenantId: "t8",
       externalRef: "acme/ledger#7:comment:1800",
     });
-    expect((await send()).result).toBe("no-pause");
+    expect((await send()).result).toBe("unclear");
     expect(app.resumes).toStrictEqual([]);
   });
 
@@ -223,7 +230,7 @@ describe("two channels and two tenants on one thread", () => {
     app.pageSize = 1;
     for (let i = 0; i < 20; i += 1)
       app.pauses.push({ pauseId: String(i).padStart(32, "7"), tenantId: "t1" });
-    expect((await send()).result).toBe("no-pause");
+    expect((await send()).result).toBe("unclear");
     expect((await send({ body: `/approve ${PAUSE}` })).result).toBe("recorded");
   });
 });
@@ -245,7 +252,7 @@ describe("the listener", () => {
     writer.createComment = () => until.then(() => ({ id: 1 }));
     app.failures.push(new PauseError.NotPaused({ message: "x" }));
     const clock = new VirtualClock();
-    const listener = githubWebhookListener(app, { secret: SECRET, clock, writer });
+    const listener = githubWebhookListener(app, { secret: SECRET, clock, writer, reader: thread });
     const server = await serve(listener.handler);
     try {
       expect((await post(server.url, signed(commentPayload()))).status).toBe(200);

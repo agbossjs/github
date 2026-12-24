@@ -1,11 +1,4 @@
-import type {
-  Clock,
-  ListedPause,
-  Page,
-  PausesQuery,
-  ResumeOptions,
-  ResumeRequest,
-} from "@agboss/core";
+import type { ListedPause, Page, PausesQuery, ResumeOptions, ResumeRequest } from "@agboss/core";
 
 /** A listing's scope as the webhook names it: one tenant, or every tenant. */
 export type WebhookScope =
@@ -19,8 +12,8 @@ export type WebhookScope =
 export interface GitHubWebhookApp {
   enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown>;
   listPauses(query?: PausesQuery & WebhookScope): Promise<Page<ListedPause>>;
-  /** Present on a real application: where the webhook finds the application's `Clock` when none is given. */
-  resolve?(token: typeof Clock): Clock;
+  /** Where the webhook finds the application's `Clock`, when none is given, and its `RateLimitRepository`. */
+  resolve<T>(token: abstract new (...args: never[]) => T): T;
 }
 
 /** Fails the webhook's start on an application that cannot record an answer for a worker (a core before 0.1.4). */

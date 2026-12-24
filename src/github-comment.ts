@@ -12,6 +12,8 @@ export interface GitHubComment {
   readonly association: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Written by a GitHub App with a person's token (`performed_via_github_app`): the person may not have seen it. */
+  readonly isViaApp: boolean;
 }
 
 type Json = Readonly<Record<string, unknown>>;
@@ -48,5 +50,6 @@ export function parseComment(raw: unknown): GitHubComment | undefined {
     association: textOf(raw.author_association) ?? "NONE",
     createdAt,
     updatedAt,
+    isViaApp: isRecord(raw.performed_via_github_app),
   };
 }
