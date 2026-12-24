@@ -155,6 +155,45 @@ describe("reading a comment", () => {
       decision: { verdict: "reject", note: "nope" },
     });
   });
+
+  it("enforces anchors and spacing on /answer and bare /answer in code-only replies", () => {
+    expect(read(`please /answer ${ID} hi`)).toStrictEqual({
+      answer: { kind: "reply", reply: `please /answer ${ID} hi` },
+      quoted: [],
+      isCommand: false,
+    });
+    expect(read(`/answer   ${ID} hi`)).toMatchObject({
+      pauseId: ID,
+      isCommand: true,
+      quoted: [],
+      answer: { kind: "reply", reply: "hi" },
+    });
+    expect(read(`/answer ${ID}\n\nhi`)).toMatchObject({
+      pauseId: ID,
+      isCommand: true,
+      quoted: [],
+      answer: { kind: "reply", reply: "hi" },
+    });
+    expect(read(`x /answer ${ID}\n\`\`\`\n5\n\`\`\``)?.answer.kind).toBe("more-below");
+    expect(read(`/answer   ${ID}\n\`\`\`\n5\n\`\`\``)).toMatchObject({
+      pauseId: ID,
+      isCommand: true,
+      quoted: [],
+      answer: { kind: "only-code" },
+    });
+    expect(read(` \n/answer ${ID}\n\`\`\`\n5\n\`\`\``)).toMatchObject({
+      pauseId: ID,
+      isCommand: true,
+      quoted: [],
+      answer: { kind: "only-code" },
+    });
+    expect(read(`/answer ${ID} extra\n\`\`\`\n5\n\`\`\``)?.answer.kind).toBe("more-below");
+    expect(readComment({ body: "@agboss\n> quote\nhi" }, DEFAULT_ANSWER_RULES, "agboss")).toEqual({
+      answer: { kind: "reply", reply: "hi" },
+      quoted: [],
+      isCommand: false,
+    });
+  });
 });
 
 const comment = (over: Partial<GitHubComment> = {}): GitHubComment => ({

@@ -3,6 +3,8 @@ import { readComment } from "../src/answer.js";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import { OPEN_STATUS, isClosed, renderCard, updatedCard } from "../src/card.js";
 import { pauseIdOfCard } from "../src/marker.js";
+import { teamsNamedIn } from "../src/mentions.js";
+import { teamOf } from "../src/team.js";
 import {
   closedUpdate,
   expiringUpdate,
@@ -42,11 +44,33 @@ describe("the card", () => {
   });
 
   it("mentions no one whose name is not a login or a team slug", () => {
-    const card = renderCard({ ...ask, assignees: ["alice\n@everyone", "x y", "-bad", "", "ok-1"] });
-    expect(card).toContain("cc @ok-1");
+    const maxLogin = "a".repeat(39);
+    const tooLong = "a".repeat(40);
+    const card = renderCard({
+      ...ask,
+      assignees: ["alice\n@everyone", "x y", "-bad", "bad_name", "", "ok-1", maxLogin, tooLong],
+    });
+    expect(card).toContain(`cc @ok-1 @${maxLogin}`);
+    expect(card).not.toContain(`@${tooLong}`);
+    expect(card).not.toContain("bad_name");
     expect(card).not.toContain("@everyone");
     expect(card).not.toContain("@x y");
     expect(renderCard({ ...ask, assignees: ["x y"] })).not.toContain("cc ");
+    const fifty = Array.from({ length: 50 }, (_, i) => `u${String(i)}`);
+    expect(renderCard({ ...ask, assignees: fifty })).not.toContain(" and ");
+    expect(renderCard({ ...ask, assignees: [...fifty, "u50"] })).toContain(" and 1 more");
+    expect(
+      teamsNamedIn(renderCard({ ...ask, assignees: ["alice"], assigneeGroups: ["acme/team"] })),
+    ).toStrictEqual(["acme/team"]);
+    expect(teamsNamedIn("no region")).toStrictEqual([]);
+    expect(teamOf(`${"a".repeat(39)}/${"b".repeat(100)}`)).toStrictEqual({
+      org: "a".repeat(39),
+      slug: "b".repeat(100),
+    });
+    expect(teamOf(`${"a".repeat(40)}/t`)).toBeUndefined();
+    expect(teamOf(`a/${"b".repeat(101)}`)).toBeUndefined();
+    expect(teamOf("-org/team")).toBeUndefined();
+    expect(teamOf("org/-team")).toBeUndefined();
   });
 
   it("fences the input so that no text in it can close the fence", () => {

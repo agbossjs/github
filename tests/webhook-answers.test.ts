@@ -1,11 +1,13 @@
 import {
   ConfigError,
   ExecutionError,
+  LimitError,
   PauseClosedReason,
   PauseError,
   PauseStatus,
   ValidationError,
 } from "@agboss/core";
+import { usd } from "@agboss/core/units";
 import { VirtualClock } from "@agboss/core/testing";
 import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -114,6 +116,20 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       200,
       "on-hold",
       "This request is on hold. Please answer again later.",
+    ],
+    [
+      "LimitError",
+      new LimitError.Steps({
+        message: "x",
+        path: ["wf"],
+        spentUsd: usd(0),
+        limit: 1,
+        actual: 2,
+        workflow: "wf",
+      }),
+      200,
+      "limit-reached",
+      "Your answer was not recorded: this run has reached one of its limits.",
     ],
     ["UnknownPause", new PauseError.UnknownPause({ message: "x" }), 200, "closed", GONE],
     [
@@ -416,6 +432,38 @@ describe("two channels and two tenants on one thread", () => {
     expect((await send({ body: "yes, pay it", commentId: 2002 })).result).toBe("unclear");
     expect(await told()).toStrictEqual([NAME_IT]);
     expect(app.resumes).toStrictEqual([]);
+  });
+
+  it("tells onError without requiring onUnsaid, and re-checks a fresh comment once failed", async () => {
+    const { PersonTeller } = await import("../src/person-teller.js");
+    const { StandingComment } = await import("../src/standing-comment.js");
+    const seenErrors: unknown[] = [];
+    const boom = new Error("post failed");
+    const teller = new PersonTeller({ createComment: () => Promise.reject(boom) }, (error) =>
+      seenErrors.push(error),
+    );
+    teller.tell({ issue: THREAD, login: "alice" }, "hi");
+    await teller.settled();
+    expect(seenErrors).toStrictEqual([boom]);
+
+    const clock = new VirtualClock(new Date("2026-01-05T09:00:00Z"));
+    const standing = new StandingComment(thread, clock);
+    const comment = {
+      id: 2000,
+      body: "yes",
+      login: "alice",
+      authorType: "User",
+      association: "MEMBER",
+      createdAt: "2026-01-05T09:00:00Z",
+      updatedAt: "2026-01-05T09:00:00Z",
+      isViaApp: false,
+    };
+    standing.failed(THREAD, 2000);
+    thread.others.push(comment);
+    expect(await standing.holds(THREAD, comment)).toBe(true);
+    expect(thread.requests[0]?.since?.toISOString()).toBe("2026-01-05T08:59:00.000Z");
+    expect(await standing.holds(THREAD, { ...comment, id: 2001 })).toBe(true);
+    expect(thread.requests).toHaveLength(1);
   });
 
   it("answers none when the open pauses are too many to read: the newest card may be among the rest", async () => {

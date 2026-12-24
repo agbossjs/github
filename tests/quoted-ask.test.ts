@@ -123,6 +123,12 @@ describe("the ids a quote shows", () => {
     expect(of(quote(oldCard(NEWER, input)).replaceAll("\n", "\r\n"))).toStrictEqual([NEWER]);
     expect(of(`> Request id: \`${NEWER}\`\n> > Request id: \`${OLDER}\``)).toStrictEqual([NEWER]);
     expect(of(`> Request id: ${NEWER}\n> see Request id: ${OLDER} there`)).toStrictEqual([NEWER]);
+    expect(of(`  \t> Request id: \`${NEWER}\`  \t`)).toStrictEqual([NEWER]);
+    expect(of(`> Request id: ${NEWER} extra`)).toStrictEqual([NEWER]);
+    expect(of(`> Request id: ${NEWER}\n> Request id: ${NEWER}`)).toStrictEqual([NEWER]);
+    expect(quotedAsks(`  \t> Request id: \`${NEWER}\`\n  see Request id: ${OLDER}`)).toStrictEqual([
+      NEWER,
+    ]);
   });
 
   it("are every id it has when no line is the card's own: a doubt is never decided by guessing", () => {
