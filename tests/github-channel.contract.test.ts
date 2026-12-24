@@ -129,7 +129,8 @@ describe("GitHub channel", () => {
       const again = await channel.poll(pollAsk({ externalRef }));
       expect(again).toStrictEqual(polled);
       const reads = fake.requests.filter((one) => one.method === "GET").map((one) => one.status);
-      expect(reads.slice(-2)).toStrictEqual([200, 304]);
+      // each poll reads the comments since the ask, and the whole thread for an answer that names no request
+      expect(reads.slice(-4)).toStrictEqual([200, 200, 304, 304]);
       expect(fake.requests.filter((one) => one.method !== "GET")).toHaveLength(1);
     } finally {
       await fake.stop();
