@@ -53,6 +53,7 @@ const SHARDS = {
       "src/external-ref.ts",
       "src/pause-lookup.ts",
       "src/card-thread.ts",
+      "src/other-cards.ts",
       "src/comment-binding.ts",
       "src/marker.ts",
       "src/missing-input.ts",

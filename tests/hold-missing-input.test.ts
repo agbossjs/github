@@ -10,6 +10,7 @@ import {
   type GitHubIssueRef,
 } from "../src/index.js";
 import { ASKED_AT, PAUSE } from "./support/asks.js";
+import { renderCard } from "../src/card.js";
 import { clientOver } from "./support/client.js";
 import { FakeApp } from "./support/fake-app.js";
 import { FakeGitHub } from "./support/fake-github.js";
@@ -102,6 +103,12 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     );
     expect(card).not.toContain("/approve");
     expect(card).toContain(`Request id: \`${PAUSE}\``);
+  });
+
+  it("of a later request on the thread says that the answer must name it, and shows the whole line", () => {
+    const card = renderCard({ pauseId: PAUSE, input: INPUT, isBelowAnother: true });
+    expect(card).toContain("an answer must name it. Reply in a comment below with:");
+    expect(card).toContain(`\`\`\`text\n/answer ${PAUSE} ${INPUT.expectedReply}\n\`\`\``);
   });
 
   it("takes a person's free-text answer by poll, as their words for the pause's interpreter", async () => {

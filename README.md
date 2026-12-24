@@ -220,7 +220,7 @@ MUTATION_SHARD=signature npm run test:mutation   # or: cursor
 ```
 
 - **`signature` shard:** mutation testing of [`signature.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/signature.ts), `delivery-ledger.ts`, `eligibility.ts` and `answer.ts`.
-- **`cursor` shard:** `poll-candidates.ts`, `github-poll.ts`, `external-ref.ts`, `pause-lookup.ts` and `marker.ts`.
+- **`cursor` shard:** `poll-candidates.ts`, `github-poll.ts`, `external-ref.ts`, `pause-lookup.ts`, `card-thread.ts`, `other-cards.ts` and `marker.ts`.
 - **Gate:** each shard is listed in [`scripts/mutation-shards.mjs`](https://github.com/agbossjs/github/blob/github-v0.1.3/scripts/mutation-shards.mjs); CI runs them incrementally on every pull request and the nightly workflow runs them cold.
 
 ## Which licence covers @agboss/github?
