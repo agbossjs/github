@@ -1,4 +1,4 @@
-import { closedAtOf, isClosed } from "./card.js";
+import { closedAtOf, hasCardLines, isClosed } from "./card.js";
 import { isLostCard } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
@@ -31,16 +31,17 @@ export function hasRival(
   );
 }
 
-/** A card of another request, or a comment of the channel's account that somebody edited and that may have been one. */
+/** A card of another request, or one that somebody edited so that it does not say whose it is; any other comment of the account is none. */
 const isOtherCard = (comment: GitHubComment, pauseId: string | undefined): boolean => {
   const named = pauseIdOfCard(comment.body);
-  return named === undefined ? isLostCard(comment) : named !== pauseId;
+  return named === undefined
+    ? isLostCard(comment) && hasCardLines(comment.body)
+    : named !== pauseId;
 };
 
 /** Whether the request of `card` had closed before `own` was asked; a card that does not say when it closed: before its last edit. */
 function isClosedBefore(card: GitHubComment, own: GitHubComment, askedAt: Date): boolean {
   const closedAt = closedAtOf(card.body);
   if (closedAt !== undefined) return closedAt < askedAt.getTime();
-  const isOver = isClosed(card.body) || isLostCard(card);
-  return isOver && Date.parse(card.updatedAt) < Date.parse(own.createdAt);
+  return isClosed(card.body) && Date.parse(card.updatedAt) < Date.parse(own.createdAt);
 }

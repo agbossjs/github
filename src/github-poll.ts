@@ -8,6 +8,7 @@ import { membershipOf, type Membership, type MembershipLookup } from "./membersh
 import { teamsNamedIn } from "./mentions.js";
 import {
   candidateIdOf,
+  hasCommandBelowClosed,
   namedOnly,
   offeredOf,
   readingOf,
@@ -57,12 +58,9 @@ export async function pollThread<TTarget>(
     since: ask.askedAt,
     signal: ask.signal,
   });
-  const reading = readingOf(
-    comments,
-    { id: ref.commentId, pauseId: ask.pauseId },
-    rules,
-    new Set(ask.refusedCandidateIds),
-  );
+  const own = { id: ref.commentId, pauseId: ask.pauseId };
+  const reading = readingOf(comments, own, rules, new Set(ask.refusedCandidateIds));
+  if (hasCommandBelowClosed(comments, own, rules)) heard.onUnclear?.();
   if (reading.isAnswerTakenBack) heard.onTakenBack?.();
   const { candidates } = await clearOf(reading, ref, { reader, ask, heard });
   const offered = offeredOf(candidates, ask.attempt);

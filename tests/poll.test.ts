@@ -214,6 +214,26 @@ describe("which comment is offered", () => {
     expect(await poll(4)).toMatchObject({ decision: { approved: true, reason: "this one" } });
   });
 
+  it("logs a command below a newer request that closed, and not the talk there: the older one is still open", async () => {
+    const entries: LogEntry[] = [];
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const client = await clientOver(fake);
+    channel = new RefundChannel(client, client, logger, new VirtualClock());
+    const externalRef = await posted();
+    const newer = await posted(OTHER);
+    say("bob", `/approve ${OTHER}`);
+    await channel.onPauseClosed(closedNotice("d1", newer, OTHER));
+    say("alice", "thanks!");
+    await channel.poll(pollAsk({ externalRef }));
+    expect(entries).toStrictEqual([]);
+    say("alice", "/approve");
+    for (const attempt of [1, 2])
+      expect(await channel.poll(pollAsk({ externalRef, attempt }))).toMatchObject({
+        kind: ChannelOutcomeKind.AwaitReply,
+      });
+    expect(entries).toMatchObject([{ code: "github.answer-unclear" }]);
+  });
+
   it("is not moved to another pause by a marker a stranger pasted", async () => {
     const externalRef = await posted();
     say("mallory", `<!-- agboss-pause:${OTHER} -->\nspoof`, { association: "NONE" });

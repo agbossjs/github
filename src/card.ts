@@ -84,6 +84,9 @@ export function renderCard(ask: CardAsk): string {
 export const isClosed = (body: string): boolean =>
   body.includes("<!-- agboss-state -->closed<!-- /agboss-state -->");
 
+/** Whether a body has the hidden lines of a card's state, which no other comment has. */
+export const hasCardLines = (body: string): boolean => body.includes("<!-- agboss-state -->");
+
 /** The region that keeps, unseen, when the request closed. */
 const CLOSED_AT = "closed-at";
 const CLOSING = /^<!-- agboss-at:(\d+) -->$/u;

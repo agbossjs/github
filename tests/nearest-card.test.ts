@@ -169,6 +169,23 @@ describe("a comment that names no request, when more than one may be meant (agbo
     expect((await send()).result).toBe(result);
   });
 
+  it.each([
+    [
+      "never was a card (a CI report that is updated): the open request is answered",
+      "LGTM",
+      "recorded",
+    ],
+    [
+      "was a card and lost its first line: it may have been meant",
+      renderCard({ pauseId: OLDER, input: 1 }).replace(openingOf(OLDER), ""),
+      "unclear",
+    ],
+  ])("an edited comment of the channel's account that %s", async (_name, body, result) => {
+    const edited = { login: CHANNEL_LOGIN, isEdited: true };
+    thread.others.push({ id: 1400, body, ...edited });
+    expect((await send()).result).toBe(result);
+  });
+
   it("another channel's open request on the thread, asked with the same account, may be meant too", async () => {
     closeOlder({ status: PauseStatus.Pending, channel: "payouts", closedAt: undefined });
     open(NEWER, 1800);

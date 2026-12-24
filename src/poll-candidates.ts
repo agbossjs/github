@@ -1,6 +1,7 @@
 import { isTooLong, isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
-import { isByAnswerer, isEdited, isLostCard } from "./eligibility.js";
+import { isClosed } from "./card.js";
+import { isByAnswerer, isEdited, isHeard, isLostCard } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
 
@@ -121,6 +122,37 @@ export const candidateIdOf = (comment: GitHubComment): string => String(comment.
 
 /** It says nothing now, and may have taken back what its author said before: it was edited, or is too long to be read. */
 const UNREAD = "unread";
+
+/**
+ * Whether a command that names no request stands below a newer card of ours that is closed: it is for that one or for the
+ * pause of `card`, and is offered for neither.
+ */
+export function hasCommandBelowClosed(
+  comments: readonly GitHubComment[],
+  card: { readonly id: number; readonly pauseId: string },
+  rules: GitHubAnswerRules,
+): boolean {
+  const botLogin = comments.find((one) => one.id === card.id)?.login;
+  if (botLogin === undefined) return false;
+  const newer = comments.filter((one) => one.id > card.id).sort((a, b) => a.id - b.id);
+  let isBelowClosed = false;
+  for (const comment of newer) {
+    const named = comment.login === botLogin ? pauseIdOfCard(comment.body) : undefined;
+    if (named !== undefined) isBelowClosed = named !== card.pauseId && isClosed(comment.body);
+    else if (isBelowClosed && isBareCommand(comment, rules, botLogin)) return true;
+  }
+  return false;
+}
+
+function isBareCommand(
+  comment: GitHubComment,
+  rules: GitHubAnswerRules,
+  botLogin: string,
+): boolean {
+  const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
+  if (read === undefined || read.pauseId !== undefined) return false;
+  return read.quoted.length === 0 && read.answer.kind === "decision";
+}
 
 /** What `comment` says to the pause `pauseId`, when its author is heard and it is meant for it; `botLogin` wrote the card. */
 function readFor(
