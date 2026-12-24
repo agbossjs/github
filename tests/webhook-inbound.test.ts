@@ -6,6 +6,7 @@ import { PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
 import { post, serve } from "./support/http.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 
 // reportChannelInbound (#1612) records on the application's meter; the test takes the reports themselves
@@ -31,6 +32,7 @@ beforeEach(() => {
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
   webhook = new GitHubWebhook(app, {
     writer: new FakeWriter(),
+    reader: new FakeThread(app),
     channel: "github",
     secrets: [SECRET],
     clock,
@@ -56,6 +58,7 @@ describe("the inbound metric (#1612): one report per delivery", () => {
   it("names the channel the settings name", async () => {
     const named = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock,
       channel: "ops-github",
@@ -119,6 +122,7 @@ describe("the inbound metric (#1612): one report per delivery", () => {
       secret: SECRET,
       clock,
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       maxBodySize: 10,
       channel: "github",
     };

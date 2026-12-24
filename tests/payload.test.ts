@@ -28,6 +28,7 @@ describe("a comment of GitHub's JSON", () => {
       association: "MEMBER",
       createdAt: "2026-01-05T09:00:01Z",
       updatedAt: "2026-01-05T09:00:01Z",
+      isViaApp: false,
     });
   });
 

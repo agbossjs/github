@@ -18,9 +18,11 @@ let server: Awaited<ReturnType<typeof serve>>;
 
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
+  const client = await clientOver(fake);
   app = new FakeTransportApp();
   listener = githubWebhookListener(app, {
     writer: new FakeWriter(),
+    reader: client,
     channel: "refund-approval-channel",
     secret: SECRET,
     clock: new VirtualClock(),

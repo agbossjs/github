@@ -31,13 +31,14 @@ export function splitComment(body: string): SplitComment {
   return { typed: typed.join("\n"), quoted: quoted.join("\n") };
 }
 
-function fenceOf(line: string): string | undefined {
+/** The run that opens a code block on this line. */
+export function fenceOf(line: string): string | undefined {
   const [, backticks, tildes] = FENCE.exec(line) ?? [];
   return backticks ?? tildes;
 }
 
 /** A block ends with a run of its own mark, as long as the one that opened it or longer, alone on its line. */
-function closes(line: string, fence: string): boolean {
+export function closes(line: string, fence: string): boolean {
   const run = line.trim();
   return run.length >= fence.length && run === fence.charAt(0).repeat(run.length);
 }

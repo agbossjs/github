@@ -1,4 +1,4 @@
-import type { Clock, ResumeOptions, ResumeRequest } from "@agboss/core";
+import type { ResumeOptions, ResumeRequest } from "@agboss/core";
 
 /**
  * What the webhook calls on the application: an application of `createApp` is one (tenanted or not). An answer is recorded
@@ -7,6 +7,6 @@ import type { Clock, ResumeOptions, ResumeRequest } from "@agboss/core";
  */
 export interface GitHubWebhookApp {
   enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown>;
-  /** Present on a real application: where the webhook finds the application's `Clock` when none is given. */
-  resolve?(token: typeof Clock): Clock;
+  /** Where the webhook finds the application's `Clock`, when none is given, and its `RateLimitRepository`. */
+  resolve<T>(token: abstract new (...args: never[]) => T): T;
 }

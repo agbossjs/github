@@ -91,23 +91,26 @@ describe("the leading mention of the bot", () => {
   });
 });
 
-describe("a quoted card says which ask the words below it are for", () => {
-  it("a command and a reply go to the ask that is quoted", () => {
+describe("a quoted card never names the ask the words below it are for", () => {
+  it("it is reported beside a command and a reply, for whoever knows the nearest card", () => {
     expect(read(`${quoteOf(OTHER)}\r\n\r\n/approve fine`)).toStrictEqual({
       answer: { kind: "decision", decision: { approved: true, reason: "fine" } },
-      pauseId: OTHER,
+      pauseId: undefined,
+      quoted: [OTHER],
     });
-    expect(read(`${quoteOf(OTHER)}\r\n\r\nten`)?.pauseId).toBe(OTHER);
+    expect(read(`${quoteOf(OTHER)}\r\n\r\nten`)).toStrictEqual({
+      answer: { kind: "reply", reply: "ten" },
+      quoted: [OTHER],
+    });
   });
 
-  it("a command that names an ask itself goes there", () => {
+  it("only the command names an ask", () => {
     expect(read(`${quoteOf(OTHER)}\n\n/approve ${PAUSE}`)?.pauseId).toBe(PAUSE);
+    expect(read(`${quoteOf(OTHER)}\n\n/answer ${PAUSE} ten`)?.pauseId).toBe(PAUSE);
   });
 
-  it("two cards quoted say nothing: it is no answer, unless the command names one", () => {
-    const both = `${quoteOf(OTHER)}\n\n${quoteOf(PAUSE)}`;
-    expect(read(`${both}\n\n/approve`)).toBeUndefined();
-    expect(read(`${both}\n\n/approve ${PAUSE}`)?.pauseId).toBe(PAUSE);
-    expect(read(`${quoteOf(PAUSE)}\n\n${quoteOf(PAUSE)}\n\nten`)?.pauseId).toBe(PAUSE);
+  it("every card quoted is reported, each once", () => {
+    const cards = [OTHER, PAUSE, PAUSE].map((one) => quoteOf(one)).join("\n\n");
+    expect(read(`${cards}\n\n/approve`)?.quoted).toStrictEqual([OTHER, PAUSE]);
   });
 });

@@ -117,6 +117,7 @@ const comment = (over: Partial<GitHubComment> = {}): GitHubComment => ({
   association: "MEMBER",
   createdAt: "2026-01-05T09:00:00Z",
   updatedAt: "2026-01-05T09:00:00Z",
+  isViaApp: false,
   ...over,
 });
 

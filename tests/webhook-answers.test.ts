@@ -14,6 +14,7 @@ import type { GitHubWebhookSettings } from "../src/github-webhook.js";
 import { GitHubWebhook, githubWebhookListener, type GitHubWebhookApp } from "../src/index.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 import { post, serve } from "./support/http.js";
 import { THREAD } from "./support/target.js";
@@ -26,11 +27,13 @@ const SETTINGS = {
   secrets: [SECRET],
   clock: new VirtualClock(),
   writer: new FakeWriter(),
+  reader: new FakeThread(new FakeApp()),
   channel: "refunds",
 };
 
 let app: FakeApp;
 let writer: FakeWriter;
+let thread: FakeThread;
 let errors: unknown[];
 let webhook: GitHubWebhook;
 
@@ -39,6 +42,7 @@ const build = (extra: Partial<GitHubWebhookSettings> = {}): GitHubWebhook =>
     secrets: [SECRET],
     clock: new VirtualClock(),
     writer,
+    reader: thread,
     channel: "refunds",
     onError: (error) => errors.push(error),
     ...extra,
@@ -58,6 +62,7 @@ const deferred = () => {
 beforeEach(() => {
   app = new FakeApp();
   writer = new FakeWriter();
+  thread = new FakeThread(app);
   errors = [];
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD, channel: "refunds" });
   webhook = build();
@@ -242,7 +247,7 @@ describe("free text on a busy thread: only a comment meant for the bot gets a pu
 });
 
 describe("two asks on one thread", () => {
-  it("a command below a quote of the older card answers that one, not the newest", async () => {
+  it("a command below a quote of the older card answers neither: a quote chooses no request", async () => {
     app.pauses.push({
       pauseId: OTHER,
       tenantId: "t2",
@@ -250,8 +255,8 @@ describe("two asks on one thread", () => {
       channel: "refunds",
     });
     const card = renderCard({ pauseId: PAUSE, input: { amount: 12 } }).replace(/<!--.*?-->/gu, "");
-    expect((await send({ body: `${quoted(card.trim())}\n\n/approve` })).result).toBe("recorded");
-    expect(app.resumes[0]?.request).toMatchObject({ pauseId: PAUSE });
+    expect((await send({ body: `${quoted(card.trim())}\n\n/approve` })).result).toBe("unclear");
+    expect(app.resumes).toStrictEqual([]);
   });
 
   it("a question below a quoted answer line is the question alone", async () => {
@@ -277,7 +282,7 @@ describe("an answer that is lost for a reason of ours is never lost in silence, 
     app.pauses.push({ pauseId: OTHER, tenantId: "t1", externalRef: CARD, channel: "refunds" });
     app.failures.push(down(), down());
     await send({ body: `/approve ${PAUSE}` });
-    await send({ body: `/approve ${OTHER}` });
+    await send({ body: `/approve ${OTHER}`, commentId: 2001 });
     expect(await told()).toStrictEqual([LOST, LOST]);
   });
 
@@ -285,7 +290,7 @@ describe("an answer that is lost for a reason of ours is never lost in silence, 
     app.pauses.push({ pauseId: OTHER, tenantId: "t1", externalRef: CARD, channel: "refunds" });
     app.failures.push(down());
     await send({ body: `/approve ${PAUSE}` });
-    await send({ body: `/approve ${OTHER}` });
+    await send({ body: `/approve ${OTHER}`, commentId: 2001 });
     app.failures.push(down());
     await send({ body: `/approve ${PAUSE}` });
     expect(await told()).toStrictEqual([LOST, LOST]);
@@ -354,16 +359,17 @@ describe("two channels and two tenants on one thread", () => {
   });
 
   it.each([false, true])(
-    "each webhook answers only its channel's pause, by position and by name (a listing that does not filter: %s)",
+    "each webhook answers only its channel's pause: the nearest card's, and one comment never both (a listing that does not filter: %s)",
     async (isSloppy) => {
       app.isSloppy = isSloppy;
       const refunds = build({ channel: "refunds" });
       expect((await send({ body: `/approve ${OTHER}` }, refunds)).result).toBe("no-pause");
-      await send({}, refunds);
+      await send({}, refunds); // the nearest card is the other channel's
       await send({}, build({ channel: "payouts" }));
+      await send({ commentId: 1700 }, refunds);
       expect(app.resumes.map((one) => [one.request.pauseId, one.options?.tenantId])).toStrictEqual([
-        [PAUSE, "t1"],
         [OTHER, "t2"],
+        [PAUSE, "t1"],
       ]);
     },
   );
@@ -376,7 +382,7 @@ describe("two channels and two tenants on one thread", () => {
         externalRef: "acme/ledger#7:comment:1800",
         channel: "refunds",
       });
-    expect((await send()).result).toBe("no-pause");
+    expect((await send()).result).toBe("unclear");
     expect(app.resumes).toStrictEqual([]);
   });
 
@@ -384,7 +390,7 @@ describe("two channels and two tenants on one thread", () => {
     app.pageSize = 1;
     for (let i = 0; i < 20; i += 1)
       app.pauses.push({ pauseId: String(i).padStart(32, "7"), tenantId: "t1", channel: "refunds" });
-    expect((await send()).result).toBe("no-pause");
+    expect((await send()).result).toBe("unclear");
     expect((await send({ body: `/approve ${PAUSE}` })).result).toBe("recorded");
   });
 });
@@ -410,6 +416,7 @@ describe("the listener", () => {
       secret: SECRET,
       clock,
       writer,
+      reader: thread,
       channel: "refunds",
     });
     const server = await serve(listener.handle);

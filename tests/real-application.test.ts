@@ -38,7 +38,19 @@ class Writer extends GitHubWritePort {
 @Injectable({ effect: "reads" })
 class Reader extends GitHubReadPort {
   listComments(): Promise<CommentListing> {
-    return Promise.resolve({ comments: [], isUnchanged: false });
+    return Promise.resolve({
+      comments: posted.slice(0, 1).map((body) => ({
+        id: CARD_ID,
+        body,
+        login: "agboss",
+        authorType: "User",
+        association: "MEMBER",
+        createdAt: "2026-01-05T09:00:00Z",
+        updatedAt: "2026-01-05T09:00:00Z",
+        isViaApp: false,
+      })),
+      isUnchanged: false,
+    });
   }
 }
 
@@ -68,6 +80,7 @@ async function asked(app: TestApp, recoverApp: () => Promise<TestApp>) {
   const webhook = new GitHubWebhook(restarted, {
     secrets: [SECRET],
     writer: new Writer(),
+    reader: new Reader(),
     channel: "missing-input-github",
     onError: (error) => errors.push(error),
   });

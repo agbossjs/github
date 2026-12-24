@@ -1,6 +1,7 @@
 import type { GitHubAnswer } from "./answer.js";
 import { readComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
+import { isLostCard } from "./card-thread.js";
 import { isHeard } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
@@ -14,7 +15,7 @@ export interface PollCandidate {
 /**
  * The comments after a pause's card that answer it, in the order they are offered. A comment belongs to the pause
  * of the nearest card above it written by the card's own author (another card of ours starts the next pause's
- * thread), unless a command names its pause (`/approve <id>`) or the comment quotes another card. Whoever else wrote is read only if the rules hear
+ * thread), unless a command names its pause (`/approve <id>`) and is nobody's when it quotes another card. Whoever else wrote is read only if the rules hear
  * them. Commands come first, oldest first; a free-text reply, if any, only as the newest of them — so a long
  * conversation costs the interpreter one reading per poll, not one per comment.
  */
@@ -26,11 +27,13 @@ export function candidatesOf(
   const own = comments.find((comment) => comment.id === card.id);
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
   const found: PollCandidate[] = [];
-  let positional = card.pauseId;
+  let positional: string | undefined = card.pauseId;
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
-      positional = pauseIdOfCard(comment.body) ?? positional;
+      // below a card that somebody edited, nobody can say which request a comment is for
+      if (isLostCard(comment)) positional = undefined;
+      else positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
     const answer = answerOf(comment, { positional, pauseId: card.pauseId }, rules, own.login);
@@ -42,13 +45,16 @@ export function candidatesOf(
 /** What `comment` says to the pause `pauseId`, when it is heard and meant for it; `botLogin` wrote the card. */
 function answerOf(
   comment: GitHubComment,
-  { positional, pauseId }: { readonly positional: string; readonly pauseId: string },
+  { positional, pauseId }: { readonly positional: string | undefined; readonly pauseId: string },
   rules: GitHubAnswerRules,
   botLogin: string,
 ): GitHubAnswer | undefined {
   const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined) return undefined;
-  return (read.pauseId ?? positional) === pauseId ? read.answer : undefined;
+  const isPositional =
+    positional === pauseId && read.quoted.every((quotedId) => quotedId === pauseId);
+  const isMeant = read.pauseId === undefined ? isPositional : read.pauseId === pauseId;
+  return isMeant ? read.answer : undefined;
 }
 
 /** Commands, oldest first; then the newest free-text reply, if any. */

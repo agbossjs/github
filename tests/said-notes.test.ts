@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { OutageNotes } from "../src/outage-notes.js";
+import { SaidNotes } from "../src/said-notes.js";
 
 describe("the asks told of in an outage", () => {
   it("are kept until they are taken back or the outage is over", () => {
-    const notes = new OutageNotes();
+    const notes = new SaidNotes();
     notes.add("a");
     notes.add("b");
     notes.remove("a");
@@ -13,7 +13,7 @@ describe("the asks told of in an outage", () => {
   });
 
   it("are ten thousand at most: the oldest is forgotten first", () => {
-    const notes = new OutageNotes();
+    const notes = new SaidNotes();
     for (let i = 0; i < 10_000; i += 1) notes.add(String(i));
     expect(notes.has("0")).toBe(true);
     notes.add("one more");

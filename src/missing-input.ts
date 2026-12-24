@@ -48,6 +48,6 @@ export const ANSWER_BELOW = "Reply in a comment below with:";
 
 /** How a person answers the ask: with what the core says it reads, a plain value or one JSON object of the missing fields. */
 export const howToAnswer = (ask: HoldMissingInputAskDto): { words: string; shape: string } => ({
-  words: ANSWER_BELOW,
+  words: `When a newer request stands below this one, write \`/answer <id> <your answer>\`. ${ANSWER_BELOW}`,
   shape: ask.expectedReply,
 });

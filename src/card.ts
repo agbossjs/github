@@ -23,9 +23,11 @@ const LOGIN =
 
 /**
  * Text from the pause's own input, made inert: an HTML comment opener is broken by a zero-width space, so nothing in an
- * input (a model's tool arguments) can write a marker the card's own edits would later find first.
+ * input (a model's tool arguments) can write a marker the card's own edits would later find first, and so is a line that
+ * reads like the card's own id, which a person may quote.
  */
-const inert = (text: string): string => text.replaceAll("<!--", "<!\u200b--");
+const inert = (text: string): string =>
+  text.replaceAll("<!--", "<!\u200b--").replace(/(request)(\s+id\s*:)/giu, "$1\u200b$2");
 
 /** The start of `text` that fits `limit` (never cut inside a character), and how much is left out. */
 function clip(text: string, limit: number): string {

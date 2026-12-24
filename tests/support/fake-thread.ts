@@ -1,0 +1,65 @@
+import type { CommentListing, GitHubComment, ListCommentsRequest } from "../../src/index.js";
+import { parseExternalRef } from "../../src/external-ref.js";
+import { issueKeyOf } from "../../src/issue-ref.js";
+import { openingOf } from "../../src/marker.js";
+import { ASKED_AT } from "./asks.js";
+import type { FakeApp } from "./fake-app.js";
+
+const threadOf = (issue: ListCommentsRequest["issue"]): string => issueKeyOf(issue).toLowerCase();
+
+/** A comment on the thread: by default a stranger's, never edited. */
+interface Written {
+  readonly id: number;
+  readonly body: string;
+  readonly at?: Date;
+  readonly login?: string;
+  readonly isEdited?: boolean;
+}
+
+/** The account the channel writes its cards with. */
+export const CHANNEL_LOGIN = "agboss";
+
+/** The threads as GitHub shows them: the card of every pause of the application, open or closed, and what a test adds. */
+export class FakeThread {
+  readonly requests: ListCommentsRequest[] = [];
+  /** What people (and strangers) wrote on every thread. */
+  readonly others: Written[] = [];
+  /** What the next listings throw, in order. */
+  readonly failures: Error[] = [];
+
+  constructor(private readonly app: FakeApp) {}
+
+  listComments(request: ListCommentsRequest): Promise<CommentListing> {
+    this.requests.push(request);
+    const failure = this.failures.shift();
+    if (failure !== undefined) return Promise.reject(failure);
+    const cards = this.app.pauses.flatMap((one): Written[] => {
+      const ref = parseExternalRef(one.externalRef);
+      if (ref === undefined || one.isCardDeleted === true) return [];
+      if (threadOf(ref.issue) !== threadOf(request.issue)) return [];
+      return [
+        {
+          id: ref.commentId,
+          body: one.cardBody ?? openingOf(one.pauseId),
+          at: one.askedAt,
+          login: CHANNEL_LOGIN,
+        },
+      ];
+    });
+    const comments = [...cards, ...this.others]
+      .filter(({ at = ASKED_AT }) => at >= (request.since ?? new Date(0)))
+      .map(commentOf);
+    return Promise.resolve({ comments, isUnchanged: false });
+  }
+}
+
+const commentOf = ({ id, body, login = "mallory", isEdited }: Written): GitHubComment => ({
+  id,
+  body,
+  login,
+  authorType: "User",
+  association: "MEMBER",
+  createdAt: ASKED_AT.toISOString(),
+  updatedAt: new Date(ASKED_AT.getTime() + (isEdited === true ? 60_000 : 0)).toISOString(),
+  isViaApp: false,
+});

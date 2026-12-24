@@ -1,6 +1,7 @@
 import type { GitHubAnswerRules, GitHubCommand } from "./answer-rules.js";
 import { isOwnComment, isPauseId } from "./marker.js";
 import type { GitHubComment } from "./github-comment.js";
+import { quotedAsks } from "./quoted-ask.js";
 import { splitComment, withoutMention } from "./typed-text.js";
 
 /** A comment whose typed text is longer than this answers nothing: a command is a line, a reply a few sentences. */
@@ -11,17 +12,22 @@ export type GitHubAnswer =
   | { readonly kind: "decision"; readonly decision: unknown }
   | { readonly kind: "reply"; readonly reply: string };
 
-/** A comment read as an answer, with the pause it names: its command does (`/approve <pauseId> why`), or the card it quotes. */
+/** A comment read as an answer, with the pause its command names (`/approve <pauseId> why`). */
 export interface ReadComment {
   readonly answer: GitHubAnswer;
-  /** The pause it is for; absent: the card above the comment is meant. */
+  /** The pause the person named; absent: the card nearest above the comment is meant. */
   readonly pauseId?: string;
+  /** The asks whose cards the comment quotes: one that is not the nearest card's makes it unclear which is meant. */
+  readonly quoted: readonly string[];
 }
 
-/** The line of a card that says which ask it is. */
-const REQUEST_ID = /Request id: `?([0-9a-f]{32})\b/gu;
+/** What the typed text says, and the pause its command names. */
+type TypedAnswer = Pick<ReadComment, "answer" | "pauseId">;
+
 /** A command opens the typed text (blank lines before it are no matter): `/approve` or `/reject`, then the rest of its line. */
 const COMMAND = /^(?:[ \t]*\n)*\/(approve|reject)(?:[ \t]([^\n]*))?(?:\n|$)/u;
+/** `/answer <pauseId>`, then the answer in words, to the end of the text. */
+const ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s+(\S[^]*)$/u;
 
 function commandOf(
   body: string,
@@ -37,17 +43,12 @@ function commandOf(
   return { command: { verb, ...(note === "" ? {} : { note }) }, pauseId };
 }
 
-/** The asks whose cards a comment quotes. */
-const quotedAsks = (quoted: string): readonly string[] => [
-  ...new Set([...quoted.matchAll(REQUEST_ID)].map((found) => String(found[1]))),
-];
-
 /**
  * What a comment says, or `undefined` when it answers nothing: a comment of the channel itself, or one whose typed text
  * is blank, too long, or free text where replies are not accepted. Only what the person typed is read: quotes, code
  * blocks and the leading mention of the bot (`botLogin`) are left out first. A command's decision is `rules.decide`'s;
- * any other text is a reply as the person wrote it. Below a quoted card the words are for that card's ask, wherever
- * the comment stands; below two different ones they are for neither, unless the command names its ask.
+ * any other text is a reply as the person wrote it, and so is the text of `/answer <pauseId>`, which is a command and
+ * taken where other replies are not.
  */
 export function readComment(
   { body }: Pick<GitHubComment, "body">,
@@ -59,18 +60,18 @@ export function readComment(
   const text = withoutMention(typed, botLogin);
   if (text.trim() === "" || text.length > MAX_COMMENT_LENGTH) return undefined;
   const read = readTyped(text, rules);
-  const [quotedAsk, ...others] = quotedAsks(quoted);
-  if (read === undefined || read.pauseId !== undefined) return read;
-  return others.length > 0 ? undefined : { ...read, pauseId: quotedAsk };
+  return read && { ...read, quoted: quotedAsks(quoted) };
 }
 
 /** The typed text as a command, or as a reply where replies are accepted. */
-function readTyped(text: string, rules: GitHubAnswerRules): ReadComment | undefined {
+function readTyped(text: string, rules: GitHubAnswerRules): TypedAnswer | undefined {
   const read = commandOf(text);
   if (read !== undefined)
     return {
       answer: { kind: "decision", decision: rules.decide(read.command) },
       pauseId: read.pauseId,
     };
+  const [, pauseId, reply] = ANSWER.exec(text) ?? [];
+  if (reply !== undefined) return { answer: { kind: "reply", reply: reply.trim() }, pauseId };
   return rules.acceptReplies ? { answer: { kind: "reply", reply: text.trim() } } : undefined;
 }

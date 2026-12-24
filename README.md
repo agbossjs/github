@@ -109,13 +109,14 @@ A pause is answered through one of two modes, and both read a comment with the s
 ```ts
 import { createServer } from "node:http";
 import { createApp } from "@agboss/core";
-import { GitHubWritePort, githubWebhookListener } from "@agboss/github";
+import { GitHubReadPort, GitHubWritePort, githubWebhookListener } from "@agboss/github";
 import { RefundApplication } from "./refund-application.js"; // your @Application
 
 const app = await createApp(RefundApplication);
 const listener = githubWebhookListener(app, {
   secret: process.env.GITHUB_WEBHOOK_SECRET ?? "", // a string or a secret, or a list of two while it is rotated; empty is refused
   writer: app.resolve(GitHubWritePort), // comments on the thread when an answer is not taken
+  reader: app.resolve(GitHubReadPort), // reads the thread, to find the card a comment with no id is for
   channel: "refund-github-channel", // the @Channel name, required: only pauses asked through it are answered
   botLogin: "my-app[bot]", // the login the channel comments as; with it, a comment that mentions the bot is answered
   base: "/hooks/github", // the one path it serves; default: any
@@ -127,7 +128,7 @@ createServer(listener.handle).listen(8080);
 | Answer to GitHub | Meaning                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `200`            | `recorded` (the answer is durable), `pong` (a `ping` event), `replayed` (a repeated delivery id), or an answer that is not taken: `already-answered`, `closed`, `refused`, `uninterpretable`, `not-taken`, `on-hold`, `limit-reached` |
-| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no open pause for it                                   |
+| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no pause for it, or no telling which (`unclear`)       |
 | `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                                                                                                  |
 | `401`            | the signature is missing or wrong                                                                                                                                                                                                     |
 | `404`            | another path than `base`                                                                                                                                                                                                              |
@@ -136,7 +137,7 @@ createServer(listener.handle).listen(8080);
 
 An answer is recorded with `app.enqueueResume`, and GitHub is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so an `Ingress` instance can take answers. The listener throws at its start on an instance whose recorded answers nobody would continue (the core's `assertTakesChannelAnswers`); there is no fallback to `app.resume`. Give it the application that `createApp` returned, not an object that wraps it: a comment's pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance (`app.listPauses` masks that reference by the application's PII policies, and a comment's id reads like a phone number). Keep at least one instance that runs work, or recorded answers wait for it.
 
-A person whose answer is not taken is told why in a comment on the thread, when the comment was clearly meant for the bot: a command, or free text that quotes the card, names the request id or mentions the bot (`botLogin`). The reason is one of these: the request is already answered or closed, it is on hold, they may not answer it, the text cannot be read (with what the pause waits for, when the core knows it), or the pause does not take that answer. Any other free text is still read as an answer, and passed over without a public comment when it is not taken, so people can talk on the thread. Quoting only a part of the input is not known for a quote of the card: quote its heading, its `Request id` line or the whole card.
+A person whose answer is not taken is told why in a comment on the thread, when the comment was clearly meant for the bot: a command, or free text that quotes the card, names the request id or mentions the bot (`botLogin`). The reason is one of these: the request is already answered or closed, it is on hold, they may not answer it, the text cannot be read (with what the pause waits for, when the core knows it), or the pause does not take that answer. It is said once for a person and a request (in memory, per process), so that a robot with a person's account and the bot do not answer each other for ever. Any other free text is still read as an answer, and passed over without a public comment when it is not taken, so people can talk on the thread. Quoting only a part of the input is not known for a quote of the card: quote its heading, its `Request id` line or the whole card.
 
 GitHub does not send a failed delivery again by itself, so an answer that could not be recorded (a `500`) is never lost in silence: whoever wrote it is asked to comment again, plain talk included, once for each request until an answer is recorded again (each instance counts for itself). When the store cannot even be asked whether the thread has a request, only a comment clearly meant for the bot is told. Set `rules: { acceptReplies: false }` to take commands only. The channel's own comments never answer.
 
@@ -157,7 +158,9 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Heard:** the author is a `User` (never a bot or an organisation) and its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, as `DEFAULT_ANSWERERS` lists.
 - **Never edited:** a comment whose `updated_at` differs from its `created_at` is ignored, because a changed command is not the command that was seen.
 - **Length:** a comment with over 8,000 typed characters answers nothing (`MAX_COMMENT_LENGTH`).
-- **Which pause:** the newest open card above the comment on the thread (none when two pauses claim it), the pause whose card the comment quotes (with its `Request id` line; two different ones answer none), or the pause a command names: `/approve <pauseId> reason`, with the id printed on the card.
+- **Which pause:** the one a command names (`/approve <pauseId> reason`, with the id printed on the card), or the one whose card is the nearest above the comment, open or closed. A command `/answer <pauseId> <text>` gives a request that is not the nearest an answer in words, also with `acceptReplies: false`. A quote never chooses a request, because a card also shows text from outside: a comment that quotes another card than the nearest one is recorded for neither. When that request is closed, the person is told so and nothing is answered: a comment never falls through to an older request. A comment is a card only when its request recorded that very comment: what somebody else writes to look like one neither chooses a request nor hides one. When it cannot be told which request is meant (a card was deleted or edited, two pauses claim it, another channel's card is the nearest, there are more than 1,000 comments to read or more than 20 that pretend to be cards), nothing is recorded, and who wrote a command, quoted a card or mentioned the bot is asked to name the request. (The poll cannot ask: there such a comment answers nothing.)
+- **One comment, one request:** the pause a comment was given to is remembered for seven days in the application's `RateLimitRepository`, so the same comment delivered again never answers a second pause. With the default in-memory repository this holds for one process; use a shared one for several instances and for restarts.
+- **Not through an app:** a comment that a GitHub App wrote with a person's token (`performed_via_github_app`) is not that person's answer. A plain personal token leaves no such mark: give the channel a GitHub App of its own, for an agent's tool that comments with the channel's token could write `/approve` itself.
 - **Decision:** `rules.decide` maps a command to the target's output; the default is `{ approved, reason? }`, which fits a `@ToolApproval`. Override `answerRules()` on the channel, and pass `rules` to the listener, to map `/approve` onto another target or to narrow who is heard.
 
 ## How does the card stay true?
@@ -168,6 +171,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Closed stays closed:** a late reminder never reopens a closed card.
 - **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
 - **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
+- **What it shows is as public as the thread:** the card shows the pause's input as the core masked it, so on a public repository everybody can read whatever is not masked.
 - **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most. Assign people, not a team: a mention tells a team, and only an assignee may answer.
 - **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, and says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields), with no `/approve` or `/reject`. The core reads such a comment without a model.
 
