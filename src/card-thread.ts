@@ -1,3 +1,4 @@
+import { isEdited } from "./eligibility.js";
 import { GitHubApiError } from "./github-api-error.js";
 import type { GitHubComment } from "./github-comment.js";
 import type { GitHubReadPort } from "./github-read-port.js";
@@ -24,9 +25,6 @@ type CardOf<P> = (pauseId: string) => Promise<RecordedCard<P> | undefined>;
 
 /** How many comments that claim to be cards are looked up for one comment; more is a flood. */
 const MAX_CLAIMS = 20;
-
-/** Whether a comment was changed after it was written. */
-const isEdited = ({ createdAt, updatedAt }: GitHubComment): boolean => createdAt !== updatedAt;
 
 /** Whether a comment of the channel's own account may have been a card that somebody edited: it says nothing of a pause any more. */
 export const isLostCard = (comment: GitHubComment): boolean =>

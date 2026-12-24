@@ -1,7 +1,7 @@
 import { isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { isLostCard } from "./card-thread.js";
-import { isHeard } from "./eligibility.js";
+import { isByAnswerer, isEdited } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
 
@@ -20,6 +20,8 @@ export interface PollCandidate {
  * (`refused`, the pause's `refusedCandidateIds`, #1569) is not a candidate: it is dropped before the newest reply is
  * picked, so a refused reply never hides an older one by another author that may be answered; but it still supersedes
  * what its own author said before it: that person's earlier comments are not offered (a replaced answer is not applied).
+ * So does a comment that cannot be taken (something stands below the answer, it is in a code block, or it was edited): it
+ * may correct what its author said before, and any doubt means that nothing is offered.
  */
 export function candidatesOf(
   comments: readonly GitHubComment[],
@@ -45,10 +47,10 @@ export function candidatesOf(
     }
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (read === undefined) continue;
-    const { answer, isCommand } = read;
-    if (isUsable(answer)) found.push({ comment, answer });
-    // "/approve", then "/approve" and "no wait" below it: what this person wants is not clear any more
-    else if (isCommand) supersededBefore.set(comment.login, comment.id);
+    const { answer } = read;
+    if (isUsable(answer) && !isEdited(comment)) found.push({ comment, answer });
+    // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
+    else supersededBefore.set(comment.login, comment.id);
   }
   return inOfferOrder(
     found.filter((one) => one.comment.id > (supersededBefore.get(one.comment.login) ?? 0)),
@@ -67,14 +69,14 @@ const NONE_REFUSED: ReadonlySet<string> = new Set();
  */
 export const candidateIdOf = (comment: GitHubComment): string => String(comment.id);
 
-/** What `comment` says to the pause `pauseId`, when it is heard and meant for it; `botLogin` wrote the card. */
+/** What `comment` says to the pause `pauseId`, when its author is heard and it is meant for it; `botLogin` wrote the card. */
 function readFor(
   comment: GitHubComment,
   { positional, pauseId }: { readonly positional: string | undefined; readonly pauseId: string },
   rules: GitHubAnswerRules,
   botLogin: string,
 ): ReadComment | undefined {
-  const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
+  const read = isByAnswerer(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined) return undefined;
   const isPositional =
     positional === pauseId && read.quoted.every((quotedId) => quotedId === pauseId);

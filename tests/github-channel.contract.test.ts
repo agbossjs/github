@@ -108,7 +108,9 @@ channelTransportContract({
         fake
           .comments("acme", "ledger", THREAD.number)
           .map((one) => one.body)
-          .filter((body) => body.startsWith(NOTE_OPENING) && !body.includes(NOT_KNOWN)),
+          .filter((body) => body.startsWith(NOTE_OPENING))
+          // once: said again, the contract hears it
+          .filter((_, i, all) => i !== all.findIndex((one) => one.includes(NOT_KNOWN))),
       upstreamEdits: (pauseId) =>
         cardsOf(pauseId).reduce((sum, one) => sum + (fake.edits.get(one.id) ?? 0), 0),
       isReplaced: (pauseId) =>

@@ -64,9 +64,37 @@ describe("the comments a poll may offer", () => {
       );
     expect(found("/approve\nno, wait")).toStrictEqual([12]);
     expect(found(`/approve ${OTHER}\nno, wait`)).toStrictEqual([11, 12]);
-    // talk with a quote or a block takes nothing back
-    expect(found("done\n> pay?")).toStrictEqual([11, 12]);
-    expect(found("```\nlog\n```")).toStrictEqual([11, 12]);
+    // nor is it with other words that cannot be taken: they may take the command back
+    expect(found("no, wait\n> pay?")).toStrictEqual([12]);
+    expect(found("```\n/reject\n```")).toStrictEqual([12]);
+  });
+
+  describe("are not a person's older words once they wrote others that cannot be taken", () => {
+    const updatedAt = "2026-01-05T09:01:00Z";
+    const found = (comments: readonly GitHubComment[]) =>
+      ids(
+        candidatesOf(
+          [card(10, PAUSE), ...comments],
+          { id: 10, pauseId: PAUSE },
+          DEFAULT_ANSWER_RULES,
+        ),
+      );
+
+    it.each([
+      ["with a quote below them", comment(13, "alice", "no wait, that is wrong\n\n> amount: 12")],
+      ["in a code block", comment(13, "alice", "```\namount: 15\n```")],
+      ["edited since", { ...comment(13, "alice", "amount: 15"), updatedAt }],
+      ["an edited command", { ...comment(13, "alice", "/reject"), updatedAt }],
+    ])("%s", (_, later) => {
+      const list = [comment(11, "bob", "amount: 9"), comment(12, "alice", "amount: 12"), later];
+      expect(found(list)).toStrictEqual([11]); // another person's stand
+      expect(found([...list, comment(14, "alice", "amount: 20")])).toStrictEqual([14]);
+    });
+
+    it("words of a program with the person's token take nothing back", () => {
+      const robot = { ...comment(12, "alice", "```\nlog\n```"), isViaApp: true };
+      expect(found([comment(11, "alice", "amount: 12"), robot])).toStrictEqual([11]);
+    });
   });
 
   it("are none for a card that is not the pause's, or not there", () => {
