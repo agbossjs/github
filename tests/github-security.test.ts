@@ -9,6 +9,7 @@ import { FakeGitHub } from "./support/fake-github.js";
 import { post, serve } from "./support/http.js";
 import { RefundChannel } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 import { queueing } from "./support/queueing.js";
 
@@ -22,6 +23,7 @@ beforeEach(async () => {
   app = new FakeTransportApp();
   listener = githubWebhookListener(queueing(app), {
     writer: new FakeWriter(),
+    reader: new FakeThread(app),
     secret: SECRET,
     clock: new VirtualClock(),
   });

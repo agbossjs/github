@@ -1,4 +1,5 @@
 import {
+  Clock,
   PauseRespondent,
   PauseStatus,
   type ListedPause,
@@ -7,6 +8,9 @@ import {
   type ResumeOptions,
   type ResumeRequest,
 } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
+import { ASKED_AT } from "./asks.js";
+import { FakeLimits } from "./fake-limits.js";
 import type { GitHubWebhookApp, WebhookScope } from "../../src/index.js";
 
 export interface FakePause {
@@ -17,6 +21,9 @@ export interface FakePause {
   readonly channel?: string;
   /** Default: still open. */
   readonly status?: PauseStatus;
+  readonly askedAt?: Date;
+  /** Its card is not on the thread any more. */
+  readonly isCardDeleted?: boolean;
   /** The listing leaves its id out (as for an owner's pause). */
   readonly isIdHidden?: boolean;
 }
@@ -28,6 +35,9 @@ export interface SeenCall {
 
 /** The application the webhook calls: the pauses it lists, and what recording an answer does (scripted). */
 export class FakeApp implements GitHubWebhookApp {
+  readonly clock = new VirtualClock();
+  /** The store of the bindings, shared by every webhook on this application, as by its instances. */
+  readonly limits = new FakeLimits(this.clock);
   readonly pauses: FakePause[] = [];
   readonly queries: (PausesQuery & WebhookScope)[] = [];
   readonly resumes: SeenCall[] = [];
@@ -46,6 +56,7 @@ export class FakeApp implements GitHubWebhookApp {
       (one) =>
         ({
           status: PauseStatus.Pending,
+          askedAt: ASKED_AT,
           ...one,
           ...(one.isIdHidden === true ? { pauseId: undefined } : {}),
           respondent: PauseRespondent.Delegate,
@@ -56,6 +67,10 @@ export class FakeApp implements GitHubWebhookApp {
       items,
       ...(next < scoped.length ? { nextCursor: String(next) } : {}),
     });
+  }
+
+  resolve<T>(token: abstract new (...args: never[]) => T): T {
+    return (token === (Clock as unknown) ? this.clock : this.limits) as T;
   }
 
   enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {

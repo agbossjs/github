@@ -15,6 +15,7 @@ import { FakeApp } from "./support/fake-app.js";
 import { FakeGitHub } from "./support/fake-github.js";
 import { THREAD } from "./support/target.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 
 // #1571: the hold policy's ask for a node's missing required input — a pause of the built-in HoldMissingInputTask
@@ -105,6 +106,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
     const webhook = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock: new VirtualClock(),
     });
@@ -127,6 +129,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     app.failures.push(new PauseError.UninterpretableReply("no value"));
     const webhook = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock: new VirtualClock(),
     });

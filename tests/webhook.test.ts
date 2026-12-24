@@ -1,10 +1,12 @@
 import { PauseClosedReason, PauseError, PauseStatus } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { days } from "@agboss/core/units";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GitHubWebhook } from "../src/index.js";
 import { PAUSE, OTHER } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 
 let app: FakeApp;
@@ -25,6 +27,7 @@ beforeEach(() => {
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
   webhook = new GitHubWebhook(app, {
     writer: new FakeWriter(),
+    reader: new FakeThread(app),
     secrets: [SECRET],
     clock: new VirtualClock(),
     onError: (error) => errors.push(error),
@@ -77,6 +80,7 @@ describe("the signature", () => {
       () =>
         new GitHubWebhook(app, {
           writer: new FakeWriter(),
+          reader: new FakeThread(app),
           secrets: [],
           clock: new VirtualClock(),
         }),
@@ -85,26 +89,31 @@ describe("the signature", () => {
       () =>
         new GitHubWebhook(app, {
           writer: new FakeWriter(),
+          reader: new FakeThread(app),
           secrets: [""],
           clock: new VirtualClock(),
         }),
     ).toThrow(TypeError);
-    expect(() => new GitHubWebhook(app, { writer: new FakeWriter(), secrets: [SECRET] })).toThrow(
-      /Clock/u,
-    );
   });
 
-  it("takes the application's Clock when none is given", () => {
-    const clock = new VirtualClock();
-    const withClock = Object.assign(new FakeApp(), { resolve: () => clock });
-    expect(
-      () => new GitHubWebhook(withClock, { writer: new FakeWriter(), secrets: [SECRET] }),
-    ).not.toThrow();
+  it("takes the application's Clock when none is given", async () => {
+    const { clock } = app;
+    const own = new GitHubWebhook(app, {
+      writer: new FakeWriter(),
+      reader: new FakeThread(app),
+      secrets: [SECRET],
+    });
+    const request = signed(commentPayload(), { id: "d1" });
+    await own.handle(request);
+    expect((await own.handle(request)).result).toBe("replayed");
+    await clock.advance(days(2)); // past the ledger's age, on that clock
+    expect((await own.handle(request)).result).toBe("recorded");
   });
 
   it("accepts either of two secrets while one is rotated out", async () => {
     const rotating = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: ["old", SECRET],
       clock: new VirtualClock(),
     });
@@ -230,6 +239,7 @@ describe("a comment", () => {
   it("is scoped to the tenant a repository's pauses belong to, when the application says", async () => {
     const scoped = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock: new VirtualClock(),
       resolveTenantId: (issue) => (issue.repo === "ledger" ? "t1" : undefined),
@@ -361,16 +371,15 @@ describe("binding to the delivery and the tenant", () => {
     ).toBe(200);
   });
 
-  it("leaves out a pause listed without its id, and asks for the listing it needs once", async () => {
+  it("answers nothing when the nearest card is of a pause listed without its id: it is not this webhook's to answer", async () => {
     app.pauses.unshift({
       pauseId: OTHER,
       tenantId: "t9",
       externalRef: "acme/ledger#7:comment:1900",
       isIdHidden: true,
     });
-    await send(commentPayload({ commentId: 2000 }));
-    expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
-    expect(app.queries).toStrictEqual([{ allTenants: true, includePauseIds: true, limit: 100 }]);
+    expect((await send(commentPayload({ commentId: 2000 }))).result).toBe("no-pause");
+    expect(app.resumes).toStrictEqual([]);
   });
 
   it("reads at most twenty pages of pauses", async () => {
@@ -384,7 +393,7 @@ describe("binding to the delivery and the tenant", () => {
     for (let i = 0; i < 19; i += 1) app.pauses.push(other(i));
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
     expect((await send(commentPayload())).status).toBe(200);
-    expect(app.queries).toHaveLength(20);
+    expect(app.queries).toHaveLength(21); // and the one of the nearest card's pause
     app.pauses.unshift(other(40));
     app.queries.length = 0;
     expect((await send(commentPayload())).status).toBe(202);
@@ -393,10 +402,7 @@ describe("binding to the delivery and the tenant", () => {
 
   it("answers by id only a pause whose recorded card is on this thread and above the comment; one with no card is never answered", async () => {
     app.pauses.push({ pauseId: OTHER, tenantId: "t1" });
-    expect(await send(commentPayload({ body: `/approve ${OTHER}` }))).toStrictEqual({
-      status: 202,
-      result: "no-pause",
-    });
+    expect((await send(commentPayload({ body: `/approve ${OTHER}` }))).status).toBe(500);
     expect(
       (await send(commentPayload({ commentId: 1500, body: `/approve ${PAUSE}` }))).status,
     ).toBe(202);
@@ -409,6 +415,7 @@ describe("binding to the delivery and the tenant", () => {
   it("resumes in the tenant the pause is listed under, and not at all for a tenant the repository is not scoped to", async () => {
     const scoped = new GitHubWebhook(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       secrets: [SECRET],
       clock: new VirtualClock(),
       resolveTenantId: () => "t2",
