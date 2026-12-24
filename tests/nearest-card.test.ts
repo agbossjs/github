@@ -392,7 +392,8 @@ describe("a request whose card's reference is not stored yet", () => {
     app.pauses.length = 0;
     app.pauses.push({ pauseId: OLDER, tenantId: "t1", channel: "refunds" });
     thread.others.push({ id: 1500, body: openingOf(OLDER), login: CHANNEL_LOGIN });
-    const webhook = instance();
+    const errors: unknown[] = [];
+    const webhook = instance({ onError: (error) => errors.push(error) });
     for (const body of ["/approve", `/approve ${OLDER}`]) {
       const delivery = signed(commentPayload({ body }), { id: body });
       const before = { ...app.pauses[0], pauseId: OLDER, tenantId: "t1" };
@@ -401,6 +402,10 @@ describe("a request whose card's reference is not stored yet", () => {
       expect((await webhook.handle(delivery)).result).toBe("recorded");
       app.pauses[0] = before;
     }
+    expect(errors.map((e) => (e instanceof Error ? e.name : undefined))).toStrictEqual([
+      "CardNotStoredError",
+      "CardNotStoredError",
+    ]);
   });
 
   it("a comment that found no request is not remembered as handled", async () => {
