@@ -42,7 +42,7 @@ const ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s+(\S[^]*)$/u;
 /** The same with no words of its own. */
 const BARE_ANSWER = /^\s*\/answer[ \t]+([0-9a-f]{32})\s*$/u;
 /** What a command does not have after its verb: another line, or another command. */
-const MORE = /[\n\r\v\f\u2028\u2029]|(?<!\S)\/(?:approve|reject)\b/u;
+const MORE = new RegExp("[\\n\\r\\v\\f\\u2028\\u2029]|(?<!\\S)/(?:approve|reject)\\b");
 /** What reads like a pause id: with a few characters lost or added, or in capitals (the id of a commit has 40). */
 const ID_LIKE = /\b[0-9a-f]{24,39}\b/giu;
 
