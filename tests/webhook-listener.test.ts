@@ -141,6 +141,7 @@ describe("githubWebhookListener over HTTP", () => {
     try {
       const throwing = githubWebhookListener(app, {
         writer: new FakeWriter(),
+        channel: "github",
         secret: SECRET,
         clock: new VirtualClock(),
         onError: () => {
