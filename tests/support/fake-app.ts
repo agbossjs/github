@@ -26,6 +26,8 @@ export interface FakePause {
   readonly askedAt?: Date;
   /** Its card is not on the thread any more. */
   readonly isCardDeleted?: boolean;
+  /** What somebody edited its card to. */
+  readonly cardBody?: string;
 }
 
 export interface SeenCall {

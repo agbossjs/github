@@ -5,7 +5,7 @@ import {
   type ChannelPauseQuery,
 } from "@agboss/core/channel-transport";
 import { hours } from "@agboss/core/units";
-import { nearestCard, UNREADABLE, type ShownCard } from "./card-thread.js";
+import { nearestCard, UNCLEAR, type CommentPlace, type RecordedCard } from "./card-thread.js";
 import { parseExternalRef } from "./external-ref.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import { issueKeyOf, type GitHubIssueRef } from "./issue-ref.js";
@@ -18,21 +18,12 @@ export interface FoundPause {
   readonly isOpen: boolean;
 }
 
-/** Which pause is meant cannot be told: nothing is answered. */
-export const UNCLEAR = "unclear";
-
 /** The pause is there and its card's reference is not stored yet: a moment later the same comment can be bound to it. */
 export class CardNotStoredError extends Error {
   constructor() {
     super("the request's card is not stored yet");
     this.name = "CardNotStoredError";
   }
-}
-
-/** Where a comment is on GitHub. */
-export interface CommentPlace {
-  readonly issue: GitHubIssueRef;
-  readonly commentId: number;
 }
 
 export interface LookupOptions {
@@ -110,6 +101,15 @@ function cardAbove(pause: ChannelPause, request: CommentPlace): number | undefin
   return isHere && ref.commentId < request.commentId ? ref.commentId : undefined;
 }
 
+/** A pause with its card, when that is on the comment's thread and above it. */
+function recordedCard(
+  pause: ChannelPause,
+  request: CommentPlace,
+): RecordedCard<FoundPause> | undefined {
+  const commentId = cardAbove(pause, request);
+  return commentId === undefined ? undefined : { commentId, pause: foundPause(pause) };
+}
+
 /** Every open pause of the channel, page by page; `undefined` when there are more than the bound: the newest card may be among the rest. */
 async function openPauses(
   app: GitHubWebhookApp,
@@ -132,11 +132,13 @@ async function openPauses(
   return undefined;
 }
 
-/** An open pause's card above the comment, and when it was asked. */
-interface OpenCard {
-  readonly commentId: number;
-  readonly askedAt: Date;
+/** An open pause's card above the comment, and from when the thread is read for it. */
+interface OpenCard extends RecordedCard<FoundPause> {
+  readonly since: Date;
 }
+
+/** GitHub's clock may be behind the application's: a card is looked for from this long before its pause was asked. */
+const CLOCK_MARGIN = hours(1);
 
 /** The newest open card above the comment, as the application recorded it; `UNCLEAR`: two pauses claim it, or there are too many to read. */
 async function newestOpenCard(
@@ -146,36 +148,21 @@ async function newestOpenCard(
 ): Promise<OpenCard | typeof UNCLEAR | undefined> {
   const listed = await openPauses(app, options, request.issue);
   if (listed === undefined) return UNCLEAR;
-  const cards = listed.flatMap((pause) => {
-    const commentId = isOfChannel(pause, options) ? cardAbove(pause, request) : undefined;
-    return commentId === undefined ? [] : [{ commentId, askedAt: pause.askedAt }];
+  const cards = listed.flatMap((one) => {
+    const card = isOfChannel(one, options) ? recordedCard(one, request) : undefined;
+    const since = new Date(one.askedAt.getTime() - CLOCK_MARGIN);
+    return card === undefined ? [] : [{ ...card, since }];
   });
   const newest = Math.max(...cards.map((one) => one.commentId));
   const [only, ...others] = cards.filter((one) => one.commentId === newest);
   return others.length === 0 ? only : UNCLEAR;
 }
 
-/** GitHub's clock may be behind the application's: a card is looked for from this long before its pause was asked. */
-const CLOCK_MARGIN = hours(1);
-
-/** The nearest card the thread shows; `UNCLEAR` when the newest `open` one is nearer: a card was deleted or changed. */
-async function shownCard(
-  options: LookupOptions,
-  request: CommentPlace,
-  open: OpenCard | undefined,
-): Promise<ShownCard | typeof UNCLEAR | undefined> {
-  const since = open && new Date(open.askedAt.getTime() - CLOCK_MARGIN);
-  const card = await nearestCard(options.reader, request, since);
-  if (card === UNREADABLE) return UNCLEAR;
-  return (card?.commentId ?? 0) < (open?.commentId ?? 0) ? UNCLEAR : card;
-}
-
 /**
  * The pause a comment with no id answers: the one whose card is the nearest above it, open or closed, so that words written
- * for a request that has just closed, or delivered twice, never reach an older one. The thread says which card is the
- * nearest; the application's own record says that this is the card of the pause it names, for anyone can write a comment that
- * looks like a card. `UNCLEAR` when the two do not agree. `isMeant`: the comment is for the channel, so it is looked at on a
- * thread with no open request too, to say that its request is closed.
+ * for a request that has just closed, or delivered twice, never reach an older one (`nearestCard`). `UNCLEAR` when that
+ * cannot be told. `isMeant`: the comment is for the channel, so it is looked at on a thread with no open request too, to say
+ * that its request is closed.
  */
 export async function pauseAbove(
   app: GitHubWebhookApp,
@@ -186,10 +173,8 @@ export async function pauseAbove(
   const open = await newestOpenCard(app, options, request);
   if (open === UNCLEAR) return UNCLEAR;
   if (open === undefined && !isMeant) return undefined;
-  const card = await shownCard(options, request, open);
-  if (card === UNCLEAR || card === undefined) return card;
-  const found = await storedPause(app, options, request.issue, card.pauseId);
-  // another channel's card, or none of ours: the comment is not for this channel
-  if (found === undefined) return undefined;
-  return cardAbove(found, request) === card.commentId ? foundPause(found) : UNCLEAR;
+  return nearestCard(options.reader, request, open, async (pauseId) => {
+    const found = await storedPause(app, options, request.issue, pauseId);
+    return found && recordedCard(found, request);
+  });
 }

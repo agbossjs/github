@@ -364,13 +364,10 @@ describe("binding to the delivery and the tenant", () => {
     ).toBe(200);
   });
 
-  it("asks once for the open pauses of its channel, whoever's they are, and for the nearest card's", async () => {
+  it("asks once for the open pauses of its channel, whoever's they are", async () => {
     await send(commentPayload({ commentId: 2000 }));
     expect(app.resumes[0]?.request.pauseId).toBe(PAUSE);
-    expect(app.queries).toStrictEqual([
-      { channel: "github", limit: 100 },
-      { channel: "github", pauseId: PAUSE }, // the pause of the nearest card
-    ]);
+    expect(app.queries).toStrictEqual([{ channel: "github", limit: 100 }]);
   });
 
   it("reads at most twenty pages of pauses", async () => {
@@ -384,7 +381,7 @@ describe("binding to the delivery and the tenant", () => {
     for (let i = 0; i < 19; i += 1) app.pauses.push(other(i));
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
     expect((await send(commentPayload())).status).toBe(200);
-    expect(app.queries).toHaveLength(21); // and the one of the nearest card's pause
+    expect(app.queries).toHaveLength(20);
     app.pauses.unshift(other(40));
     app.queries.length = 0;
     expect((await send(commentPayload())).status).toBe(202);
