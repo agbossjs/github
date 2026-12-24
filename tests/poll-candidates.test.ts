@@ -57,6 +57,20 @@ describe("the comments a poll may offer", () => {
     );
   });
 
+  it("are read without their quotes and the mention of the card's author, in the ask a quoted card names", () => {
+    const quote = `> Request id: \`${PAUSE}\``;
+    const comments = [
+      card(10, PAUSE),
+      card(12, OTHER),
+      comment(13, "alice", `${quote}\r\n\r\n/approve`),
+      comment(14, "alice", "> amount: 12\r\n\r\n@bot why so much?"),
+    ];
+    const found = (id: number, pauseId: string) =>
+      candidatesOf(comments, { id, pauseId }, DEFAULT_ANSWER_RULES).map((one) => one.answer);
+    expect(found(10, PAUSE)).toStrictEqual([{ kind: "decision", decision: { approved: true } }]);
+    expect(found(12, OTHER)).toStrictEqual([{ kind: "reply", reply: "why so much?" }]);
+  });
+
   it("are offered in turn, from the first, and none is none", () => {
     const list = candidatesOf(
       [card(10, PAUSE), comment(11, "a", "/approve"), comment(12, "b", "/approve")],

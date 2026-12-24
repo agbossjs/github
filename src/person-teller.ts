@@ -20,10 +20,17 @@ export class PersonTeller {
     private readonly onError: (error: unknown) => void,
   ) {}
 
-  tell({ issue, login }: Addressee, text: string): void {
+  /** `onUnsaid`: called when the comment could not be posted. */
+  tell({ issue, login }: Addressee, text: string, onUnsaid?: () => void): void {
     const telling = this.writer
       .createComment(issue, `${NOTE_OPENING}\n@${login} ${text}`)
-      .then(() => undefined, this.onError)
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          onUnsaid?.();
+          this.onError(error);
+        },
+      )
       .finally(() => this.#telling.delete(telling));
     this.#telling.add(telling);
   }

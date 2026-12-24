@@ -36,11 +36,11 @@ const TEXT: Readonly<Record<ChannelRefusalReason, string>> = {
     "Your answer was not recorded: this run has reached one of its limits.",
 };
 
-/** A repeat of an answer that was recorded: it is done, it did not fail. */
+/** A repeat of an answer that was recorded, or another person's that came later: neither is taken. */
 const ANSWERED: Verdict = {
   status: 200,
   result: "already-answered",
-  text: "This request is already answered.",
+  text: "This request was already answered. This comment changed nothing.",
 };
 
 function textOf({ reason, expected }: ChannelRefusal): string {

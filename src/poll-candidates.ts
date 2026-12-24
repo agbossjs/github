@@ -14,7 +14,7 @@ export interface PollCandidate {
 /**
  * The comments after a pause's card that answer it, in the order they are offered. A comment belongs to the pause
  * of the nearest card above it written by the card's own author (another card of ours starts the next pause's
- * thread), unless a command names its pause (`/approve <id>`). Whoever else wrote is read only if the rules hear
+ * thread), unless a command names its pause (`/approve <id>`) or the comment quotes another card. Whoever else wrote is read only if the rules hear
  * them. Commands come first, oldest first; a free-text reply, if any, only as the newest of them — so a long
  * conversation costs the interpreter one reading per poll, not one per comment.
  */
@@ -33,20 +33,20 @@ export function candidatesOf(
       positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
-    const answer = answerOf(comment, positional, card.pauseId, rules);
+    const answer = answerOf(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (answer !== undefined) found.push({ comment, answer });
   }
   return inOfferOrder(found);
 }
 
-/** What `comment` says to the pause `pauseId`, when it is heard and meant for it. */
+/** What `comment` says to the pause `pauseId`, when it is heard and meant for it; `botLogin` wrote the card. */
 function answerOf(
   comment: GitHubComment,
-  positional: string,
-  pauseId: string,
+  { positional, pauseId }: { readonly positional: string; readonly pauseId: string },
   rules: GitHubAnswerRules,
+  botLogin: string,
 ): GitHubAnswer | undefined {
-  const read = isHeard(comment, rules) ? readComment(comment, rules) : undefined;
+  const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined) return undefined;
   return (read.pauseId ?? positional) === pauseId ? read.answer : undefined;
 }

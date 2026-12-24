@@ -79,7 +79,7 @@ describe("the application the webhook starts on", () => {
 });
 
 const closed = { pauseId: PAUSE, tenantId: "t1" };
-const ANSWERED = "This request is already answered.";
+const ANSWERED = "This request was already answered. This comment changed nothing.";
 const GONE = "This request is closed.";
 const UNFIT = "This request does not take that answer.";
 
@@ -229,7 +229,6 @@ describe("free text on a busy thread: only a comment meant for the bot gets a pu
       "refused",
     ],
     ["comes while the run is held", new ExecutionError.Held({ message: "x" }), 200, "on-hold"],
-    ["could not be recorded", new Error("store down"), 500, "failed"],
   ])("any other that %s is passed over in silence", async (_name, failure, status, result) => {
     app.failures.push(failure);
     expect(await send({ body: "nice work, thanks" })).toStrictEqual({ status, result });
@@ -242,13 +241,84 @@ describe("free text on a busy thread: only a comment meant for the bot gets a pu
   });
 });
 
+describe("two asks on one thread", () => {
+  it("a command below a quote of the older card answers that one, not the newest", async () => {
+    app.pauses.push({
+      pauseId: OTHER,
+      tenantId: "t2",
+      externalRef: "acme/ledger#7:comment:1800",
+      channel: "refunds",
+    });
+    const card = renderCard({ pauseId: PAUSE, input: { amount: 12 } }).replace(/<!--.*?-->/gu, "");
+    expect((await send({ body: `${quoted(card.trim())}\n\n/approve` })).result).toBe("recorded");
+    expect(app.resumes[0]?.request).toMatchObject({ pauseId: PAUSE });
+  });
+
+  it("a question below a quoted answer line is the question alone", async () => {
+    await send({ body: "> amount: 12\r\n\r\nwhy so much?" });
+    expect(app.resumes[0]?.request).toStrictEqual({ pauseId: PAUSE, reply: "why so much?" });
+    expect((await send({ body: "> amount: 12" })).result).toBe("no-answer");
+    expect(app.resumes).toHaveLength(1);
+  });
+});
+
+const LOST = `${NOTE}This was not recorded. Please comment again.`;
+const down = () => new Error("store down");
+
+describe("an answer that is lost for a reason of ours is never lost in silence, nor told over and over", () => {
+  it("plain talk is told too, once for the ask however many comments fail", async () => {
+    app.failures.push(down(), down(), down());
+    for (const body of ["ten", "/approve", "or eleven"])
+      expect((await send({ body })).status).toBe(500);
+    expect(await told()).toStrictEqual([LOST]);
+  });
+
+  it("once for each ask", async () => {
+    app.pauses.push({ pauseId: OTHER, tenantId: "t1", externalRef: CARD, channel: "refunds" });
+    app.failures.push(down(), down());
+    await send({ body: `/approve ${PAUSE}` });
+    await send({ body: `/approve ${OTHER}` });
+    expect(await told()).toStrictEqual([LOST, LOST]);
+  });
+
+  it("again in the next outage, which starts after an answer was recorded", async () => {
+    app.pauses.push({ pauseId: OTHER, tenantId: "t1", externalRef: CARD, channel: "refunds" });
+    app.failures.push(down());
+    await send({ body: `/approve ${PAUSE}` });
+    await send({ body: `/approve ${OTHER}` });
+    app.failures.push(down());
+    await send({ body: `/approve ${PAUSE}` });
+    expect(await told()).toStrictEqual([LOST, LOST]);
+  });
+
+  it("a word that could not be posted is said at the next failure", async () => {
+    app.failures.push(down(), down(), down());
+    writer.failures.push(new Error("GitHub down"));
+    // the fake writer keeps every attempt: the first failed, the second is posted, and there is no third
+    for (const attempts of [1, 2, 2]) {
+      await send({ body: "ten" });
+      expect(await told()).toHaveLength(attempts);
+    }
+  });
+
+  it("when even the pause could not be looked up, a comment for the bot is told, once for the thread", async () => {
+    app.findPauses = () => Promise.reject(down());
+    webhook = build({ botLogin: "agboss-bot[bot]" });
+    for (const body of ["/approve", "@agboss-bot ten", "> AGBoss needs an answer\n\nten"])
+      expect((await send({ body })).status).toBe(500);
+    expect(await told()).toStrictEqual([LOST]);
+    await send({ body: "/approve", issue: 9 });
+    expect(await told()).toStrictEqual([LOST, LOST]);
+    await send({ body: "nice weather", issue: 10 });
+    expect(await told()).toHaveLength(2);
+  });
+});
+
 describe("an answer that could not be recorded", () => {
   it("is a 500, and the person is asked to comment again, for GitHub does not send it again by itself", async () => {
     app.failures.push(new Error("store down"));
     expect((await send()).status).toBe(500);
-    expect(await told()).toStrictEqual([
-      `${NOTE}Your answer was not recorded. Please comment again.`,
-    ]);
+    expect(await told()).toStrictEqual([`${NOTE}This was not recorded. Please comment again.`]);
   });
 
   it("a comment whose pause could not be looked up is a 500 and told nothing: it may be for nobody", async () => {
