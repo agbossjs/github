@@ -12,18 +12,20 @@ interface Answered {
   readonly result: string;
 }
 
+/** The words of a delivery that repeats what is done: its id was seen before, or its pause is already answered. */
+const DUPLICATE = new Set(["replayed", "already-answered"]);
 /** The words of a delivery whose signature, sender or person is refused. */
 const UNAUTHORIZED = new Set(["unsigned", "sender-mismatch", "refused"]);
 
 /**
  * What became of a delivery, in the core's words for the inbound metric (#1612): the signature or the sender refused
- * (`unauthorized`), a replayed delivery (`duplicate`), an answer recorded (`accepted`), the webhook's own error
- * (`failed`); everything else — a ping, an event or a comment that answers nothing, a pause that is gone — is `ignored`.
+ * (`unauthorized`), a replayed delivery or a pause already answered (`duplicate`), an answer recorded (`accepted`), the webhook's own error
+ * (`failed`); everything else — a ping, an event or a comment that answers nothing, a pause that is gone or was closed otherwise — is `ignored`.
  */
 export function inboundOutcomeOf({ status, result }: Answered): ChannelInboundOutcome {
   if (status >= 500) return "failed";
   if (result === "recorded") return "accepted";
-  if (result === "replayed") return "duplicate";
+  if (DUPLICATE.has(result)) return "duplicate";
   if (UNAUTHORIZED.has(result)) return "unauthorized";
   return "ignored";
 }

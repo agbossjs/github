@@ -1,4 +1,4 @@
-import { PauseError } from "@agboss/core";
+import { PauseClosedReason, PauseError } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { githubWebhookListener, GitHubWebhook } from "../src/index.js";
@@ -86,6 +86,15 @@ describe("the inbound metric (#1612): one report per delivery", () => {
     await webhook.handle(request);
     await webhook.handle(request);
     expect(outcomes()).toStrictEqual(["accepted", "duplicate"]);
+  });
+
+  it("a closed pause is a duplicate only when it was closed by an answer; closed otherwise it is ignored", async () => {
+    for (const reason of Object.values(PauseClosedReason)) {
+      app.failures.push(new PauseError.Closed({ pauseId: PAUSE, tenantId: "t1", reason }));
+      await webhook.handle(signed(commentPayload()));
+    }
+    expect(Object.values(PauseClosedReason)[0]).toBe(PauseClosedReason.Answered);
+    expect(outcomes()).toStrictEqual(["duplicate", ...Array<string>(5).fill("ignored")]);
   });
 
   it("ignored for a ping, another event, an action that answers nothing, a broken body and a pause that is gone", async () => {

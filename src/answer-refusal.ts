@@ -36,9 +36,14 @@ const TEXT: Readonly<Record<ChannelRefusalReason, string>> = {
     "Your answer was not recorded: this run has reached one of its limits.",
 };
 
-function textOf({ reason, closedAs, expected }: ChannelRefusal): string {
-  // the vendor's or the person's repeat of an answer that was recorded: it is done, it did not fail
-  if (closedAs === PauseClosedReason.Answered) return "This request is already answered.";
+/** A repeat of an answer that was recorded: it is done, it did not fail. */
+const ANSWERED: Verdict = {
+  status: 200,
+  result: "already-answered",
+  text: "This request is already answered.",
+};
+
+function textOf({ reason, expected }: ChannelRefusal): string {
   return expected === undefined
     ? TEXT[reason]
     : `${TEXT[reason]} Please write:\n\n${fenced(expected)}`;
@@ -47,5 +52,6 @@ function textOf({ reason, closedAs, expected }: ChannelRefusal): string {
 /** The core's refusal of an answer that no redelivery can mend; `undefined` for a failure that one may (a 500). */
 export function refusalOf(error: unknown): Verdict | undefined {
   const refusal = channelRefusalOf(error);
+  if (refusal?.closedAs === PauseClosedReason.Answered) return ANSWERED;
   return refusal && { status: 200, result: RESULT[refusal.reason], text: textOf(refusal) };
 }

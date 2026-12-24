@@ -89,7 +89,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       "Closed, for it was answered",
       new PauseError.Closed({ ...closed, reason: PauseClosedReason.Answered }),
       200,
-      "closed",
+      "already-answered",
       ANSWERED,
     ],
     [
@@ -169,7 +169,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       status: PauseStatus.Resolved,
       channel: "refunds",
     });
-    expect((await send({ body: `/approve ${OTHER}` })).result).toBe("closed");
+    expect((await send({ body: `/approve ${OTHER}` })).result).toBe("already-answered");
     expect(await told()).toStrictEqual([`${NOTE}${ANSWERED}`]);
   });
 
@@ -200,6 +200,45 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     expect(isSettled).toBe(false);
     release();
     await settled;
+  });
+});
+
+const UNREADABLE = "I could not read that as an answer.";
+const unreadable = () => new PauseError.UninterpretableReply({ message: "x" });
+/** A comment as GitHub's "Quote reply" writes it. */
+const quoted = (text: string) => text.replace(/^/gmu, "> ");
+
+describe("free text on a busy thread: only a comment meant for the bot gets a public answer", () => {
+  it.each([
+    ["quotes the ask", `${quoted("### AGBoss needs an answer")}\n\nabout twelve`],
+    ["mentions the bot", "@agboss-bot about twelve"],
+    ["names the ask's id", `${PAUSE}: about twelve`],
+  ])("one that %s and cannot be read is told so", async (_name, body) => {
+    app.failures.push(unreadable());
+    const verdict = await send({ body }, (webhook = build({ botLogin: "agboss-bot[bot]" })));
+    expect(verdict).toStrictEqual({ status: 200, result: "uninterpretable" });
+    expect(await told()).toStrictEqual([`${NOTE}${UNREADABLE}`]);
+  });
+
+  it.each([
+    ["cannot be read", unreadable(), 200, "uninterpretable"],
+    [
+      "is a stranger's to the ask",
+      new PauseError.PermissionDenied({ message: "x" }),
+      200,
+      "refused",
+    ],
+    ["comes while the run is held", new ExecutionError.Held({ message: "x" }), 200, "on-hold"],
+    ["could not be recorded", new Error("store down"), 500, "failed"],
+  ])("any other that %s is passed over in silence", async (_name, failure, status, result) => {
+    app.failures.push(failure);
+    expect(await send({ body: "nice work, thanks" })).toStrictEqual({ status, result });
+    expect(await told()).toStrictEqual([]);
+  });
+
+  it("is still an answer when it can be read: nobody has to address the bot", async () => {
+    expect((await send({ body: "yes, pay it" })).result).toBe("recorded");
+    expect(app.resumes[0]?.request).toStrictEqual({ pauseId: PAUSE, reply: "yes, pay it" });
   });
 });
 

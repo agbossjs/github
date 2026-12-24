@@ -1,11 +1,10 @@
 import { Clock, type W3CTraceContext } from "@agboss/core";
 import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
-import { CommentAnswerer } from "./comment-answerer.js";
+import { CommentAnswerer, type AnswererOptions } from "./comment-answerer.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
-import type { LookupOptions } from "./pause-lookup.js";
 import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
 import type { GitHubWritePort } from "./github-write-port.js";
@@ -24,7 +23,7 @@ export interface WebhookRequest {
   readonly body: Uint8Array | string;
 }
 
-export interface GitHubWebhookSettings extends LookupOptions {
+export interface GitHubWebhookSettings extends AnswererOptions {
   /** The secrets a signature may be made with: one, or two during a rotation. Never empty. */
   readonly secrets: readonly string[];
   /** Comments on the thread when an answer is not taken, so that the person knows why: the application's `GitHubClient`. */

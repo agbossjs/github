@@ -1,5 +1,6 @@
 import type { W3CTraceContext } from "@agboss/core";
 import { actorOf } from "./actor.js";
+import { isAddressed } from "./addressed.js";
 import { refusalOf, type Verdict } from "./answer-refusal.js";
 import { readComment, type GitHubAnswer } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
@@ -14,15 +15,28 @@ const verdict = (status: number, result: string): Verdict => ({ status, result }
 /** GitHub sends a failed delivery again only when somebody asks it to, so the person is asked to. */
 const NOT_RECORDED = "Your answer was not recorded. Please comment again.";
 
+export interface AnswererOptions extends LookupOptions {
+  /**
+   * The login the channel comments as: `my-app[bot]` for a GitHub App, the user of a token. With it, a comment that
+   * mentions the bot and is not taken is told why; without it, only one that quotes the card or names its id is.
+   */
+  readonly botLogin?: string;
+}
+
+/** Who commented, and whether they are told when their answer is not taken. */
+interface Commenter extends Addressee {
+  readonly isTold: boolean;
+}
+
 /**
  * Records what a comment says as the answer of the pause it belongs to, as the person GitHub says wrote it; whether that
- * person may answer is the core's. Someone whose answer to a pause of this channel is not taken is told why; a comment
- * that belongs to no pause of ours is left alone, for the thread may be another application's too.
+ * person may answer is the core's. Someone whose answer to a pause of this channel is not taken is told why, when it was
+ * clearly meant for the bot: a command, or a comment that `isAddressed`. Any other talk on the thread is passed over.
  */
 export class CommentAnswerer {
   constructor(
     private readonly app: GitHubWebhookApp,
-    private readonly lookup: LookupOptions,
+    private readonly options: AnswererOptions,
     private readonly rules: GitHubAnswerRules,
     private readonly teller: PersonTeller,
   ) {}
@@ -42,24 +56,32 @@ export class CommentAnswerer {
     const at = { issue, commentId: comment.id };
     const { pauseId } = read;
     const found = await (pauseId === undefined
-      ? pauseAbove(this.app, this.lookup, at)
-      : pauseById(this.app, this.lookup, { ...at, pauseId }));
+      ? pauseAbove(this.app, this.options, at)
+      : pauseById(this.app, this.options, { ...at, pauseId }));
     if (found === undefined) return verdict(202, "no-pause");
-    return this.#answerPause(found, read.answer, { issue, login: sender.login }, traceContext);
+    const isTold =
+      read.answer.kind === "decision" ||
+      isAddressed(comment.body, found.pauseId, this.options.botLogin);
+    return this.#answerPause(
+      found,
+      read.answer,
+      { issue, login: sender.login, isTold },
+      traceContext,
+    );
   }
 
   async #answerPause(
     found: FoundPause,
     answer: GitHubAnswer,
-    person: Addressee,
+    person: Commenter,
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
     try {
       const told = await this.#record(found, answer, person.login, traceContext);
-      if (told.text !== undefined) this.teller.tell(person, told.text);
+      if (person.isTold && told.text !== undefined) this.teller.tell(person, told.text);
       return told;
     } catch (error) {
-      this.teller.tell(person, NOT_RECORDED);
+      if (person.isTold) this.teller.tell(person, NOT_RECORDED);
       throw error;
     }
   }

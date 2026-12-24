@@ -43,8 +43,11 @@ export function missingInputLines(ask: HoldMissingInputAskDto): readonly string[
   return [`workflow: ${ask.workflow}`, `node: ${ask.node}`, ...expected];
 }
 
+/** What a card that needs a value says of where to write it. */
+export const ANSWER_BELOW = "Reply in a comment below with:";
+
 /** How a person answers the ask: with what the core says it reads, a plain value or one JSON object of the missing fields. */
 export const howToAnswer = (ask: HoldMissingInputAskDto): { words: string; shape: string } => ({
-  words: "Reply in a comment below with:",
+  words: ANSWER_BELOW,
   shape: ask.expectedReply,
 });

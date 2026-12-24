@@ -108,16 +108,19 @@ describe("a missing input asked on GitHub, on a real application", () => {
     expect(ask.errors).toStrictEqual([]);
   });
 
-  test("a comment nobody can read is told what to write and leaves the pause open for the next one", async ({
+  test("a comment nobody can read leaves the pause open for the next one; one that quotes the card is told what to write", async ({
     app,
     recoverApp,
   }) => {
     const ask = await asked(app, recoverApp);
     expect(await ask.comment(1, "amount 12, currency EUR")).toBe("uninterpretable");
+    expect(await ask.told()).toStrictEqual([]);
+    const quote = String(posted[0]).replace(/^/gmu, "> ");
+    expect(await ask.comment(2, `${quote}\n\namount 12, currency EUR`)).toBe("uninterpretable");
     expect(await ask.askStatus()).toBe(PauseStatus.Pending);
     const [told] = await ask.told();
     expect(told).toContain('{"order": {"orderId": <text>, "amount": <whole number>}}');
-    expect(await ask.comment(2, JSON.stringify({ order: ORDER }))).toBe("recorded");
+    expect(await ask.comment(3, JSON.stringify({ order: ORDER }))).toBe("recorded");
     expect(await ask.askStatus()).not.toBe(PauseStatus.Pending);
   });
 
@@ -147,7 +150,7 @@ describe("a missing input asked on GitHub, on a real application", () => {
     expect(await ask.comment(1, answer)).toBe("recorded");
     await clock.advance(seconds(31));
     await expect.poll(() => runs).toBeGreaterThan(0);
-    expect(await ask.comment(2, `/approve ${ask.pauseId}`)).toBe("closed");
+    expect(await ask.comment(2, `/approve ${ask.pauseId}`)).toBe("already-answered");
     expect((await ask.told())[0]).toContain("This request is already answered.");
   });
 });

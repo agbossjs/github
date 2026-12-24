@@ -54,6 +54,9 @@ function mentionsOf(assignees: readonly string[] | undefined): string {
     .join(" ")}${more}`;
 }
 
+/** The heading of every card: a comment that quotes it is about the ask. */
+export const CARD_TITLE = "AGBoss needs an answer";
+
 export const OPEN_STATUS = "Waiting for an answer.";
 
 const INSTRUCTIONS =
@@ -79,7 +82,7 @@ export function renderCard(ask: CardAsk): string {
   const expires = ask.expiresAt === undefined ? "" : `\n\nExpires: ${ask.expiresAt.toISOString()}`;
   return [
     openingOf(ask.pauseId),
-    "### AGBoss needs an answer",
+    `### ${CARD_TITLE}`,
     "",
     fenced(inert(`${tool}${clip(inputText(ask.input), MAX_INPUT_LENGTH)}`)),
     `${mentionsOf(ask.assignees)}${expires}`,
