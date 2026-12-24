@@ -61,22 +61,21 @@ export function readingOf(
     }
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (read === undefined) continue;
-    const answer = usableOf(comment, read);
-    if (answer !== undefined)
-      found.push({ comment, answer, isNamed: read !== UNREAD && read.pauseId !== undefined });
+    const candidate = candidateOf(comment, read);
+    if (candidate !== undefined) found.push(candidate);
     // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
     else unusable.set(comment.login, comment.id);
   }
   return { ...standingOf(found, refusedBefore, unusable), cardBody: own.body };
 }
 
-/** The answer a comment is; `undefined`: it cannot be taken. */
-function usableOf(
+/** The candidate a comment is; `undefined`: it cannot be taken. */
+function candidateOf(
   comment: GitHubComment,
   read: ReadComment | typeof UNREAD,
-): GitHubAnswer | undefined {
-  if (read === UNREAD || isEdited(comment)) return undefined;
-  return isUsable(read.answer) ? read.answer : undefined;
+): PollCandidate | undefined {
+  if (read === UNREAD || isEdited(comment) || !isUsable(read.answer)) return undefined;
+  return { comment, answer: read.answer, isNamed: read.pauseId !== undefined };
 }
 
 /** What still stands of `found`: `refused` and `unusable` have the last such comment of each author, which supersedes what is before it. */
@@ -142,7 +141,6 @@ export function hasCommandBelowClosed(
   rules: GitHubAnswerRules,
 ): boolean {
   const botLogin = comments.find((one) => one.id === card.id)?.login;
-  if (botLogin === undefined) return false;
   const newer = comments.filter((one) => one.id > card.id).sort((a, b) => a.id - b.id);
   let isBelowClosed = false;
   for (const comment of newer) {
@@ -156,7 +154,7 @@ export function hasCommandBelowClosed(
 function isBareCommand(
   comment: GitHubComment,
   rules: GitHubAnswerRules,
-  botLogin: string,
+  botLogin: string | undefined,
 ): boolean {
   const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined || read.pauseId !== undefined) return false;

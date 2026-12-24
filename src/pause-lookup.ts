@@ -26,7 +26,7 @@ export interface FoundPause {
   /** It is closed, and an older request of the thread is still open: words that name none may be for either. */
   readonly isBelowOpen?: true;
   /** The teams it is for; absent: none. */
-  readonly assigneeGroups?: readonly string[];
+  readonly assigneeGroups?: readonly string[] | undefined;
 }
 
 /** The pause is there and its card's reference is not stored yet: a moment later the same comment can be bound to it. */
@@ -119,7 +119,7 @@ const foundPause = (pause: ChannelPause): FoundPause => ({
   tenantId: pause.tenantId,
   isOpen: pause.status === PauseStatus.Pending,
   takesValue: pause.target === MISSING_INPUT_TARGET,
-  ...(pause.assigneeGroups === undefined ? {} : { assigneeGroups: pause.assigneeGroups }),
+  assigneeGroups: pause.assigneeGroups,
 });
 
 /** The card id a pause recorded, when its card is on the comment's thread (GitHub's names are case-insensitive, so is this) and above it. */
@@ -176,8 +176,8 @@ async function onlyOpenCard(
     return card === undefined ? [] : [card];
   });
   const [only, ...others] = cards;
-  if (only === undefined || others.length === 0) return only;
-  return others.every((one) => one.commentId === only.commentId) ? UNCLEAR : SEVERAL;
+  if (others.length === 0) return only;
+  return new Set(cards.map((one) => one.commentId)).size > 1 ? SEVERAL : UNCLEAR;
 }
 
 /**

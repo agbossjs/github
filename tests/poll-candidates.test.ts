@@ -264,6 +264,17 @@ describe("the candidates the core refused (#1569)", () => {
       expect(idsOf(list, ["12"])).toStrictEqual([13]);
     });
 
+    it("drops a comment when the same comment id appears again as unusable", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(12, "alice", "/approve"),
+        comment(12, "alice", "no wait\n\n> quoted"),
+      ];
+      const reading = readingOf(list, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES);
+      expect(ids(reading.candidates)).toStrictEqual([]);
+      expect(reading.isAnswerTakenBack).toBe(true);
+    });
+
     it.each([
       [
         "one author: usable -> unusable -> refused usable",
