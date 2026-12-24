@@ -34,13 +34,6 @@ const LOGINS = {
   [TransportUser.Unauthorized]: "mallory",
 } as const;
 
-/**
- * Told of a comment that failed and may be recorded: GitHub never sends one again by itself, so its writer must hear of it at once.
- * The contract has a vendor that repeats it, and nobody told until its time is up.
- */
-const NOT_KNOWN =
-  "We do not know whether your answer was saved. Look at the card before you answer again.";
-
 const isOffCard = (answer: TransportAnswer): boolean =>
   answer.delivery === TransportDelivery.OffCard;
 
@@ -49,6 +42,7 @@ const commentOf = (answer: TransportAnswer): string =>
 
 channelTransportContract({
   name: "GitHub",
+  neverRedelivers: true, // only when somebody presses Redeliver
   async harness({
     app,
     clock,
@@ -108,9 +102,7 @@ channelTransportContract({
         fake
           .comments("acme", "ledger", THREAD.number)
           .map((one) => one.body)
-          .filter((body) => body.startsWith(NOTE_OPENING))
-          // once: said again, the contract hears it
-          .filter((_, i, all) => i !== all.findIndex((one) => one.includes(NOT_KNOWN))),
+          .filter((body) => body.startsWith(NOTE_OPENING)),
       upstreamEdits: (pauseId) =>
         cardsOf(pauseId).reduce((sum, one) => sum + (fake.edits.get(one.id) ?? 0), 0),
       isReplaced: (pauseId) =>
