@@ -60,7 +60,7 @@ describe("the card", () => {
   it("cuts an input that would not fit a comment", () => {
     const card = renderCard({ ...ask, input: { big: "x".repeat(30_000) } });
     expect(card.length).toBeLessThan(25_000);
-    expect(card).toContain("... (truncated)");
+    expect(card).toMatch(/\.\.\. \(\d+ more characters not shown\)/u);
   });
 
   it("renders an input with no JSON text as empty", () => {

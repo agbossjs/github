@@ -1,5 +1,6 @@
 import { isRepositoryName, type GitHubIssueRef } from "./issue-ref.js";
 import { parseComment, type GitHubComment } from "./github-comment.js";
+import { isRecord } from "./json.js";
 
 /** The one event the channel reads: a comment written on an Issue or a Pull Request. */
 export interface IssueCommentEvent {
@@ -11,9 +12,6 @@ export interface IssueCommentEvent {
 }
 
 type Json = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The thread a payload names: its repository (name and owner) and issue number; `undefined` when any is not what GitHub sends. */
 function issueOf(payload: Json): GitHubIssueRef | undefined {
