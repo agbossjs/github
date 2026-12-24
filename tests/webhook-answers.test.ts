@@ -78,7 +78,10 @@ describe("the application the webhook starts on", () => {
   ])("%s refuses one whose recorded answers nobody continues, and a wrapper", (_name, start) => {
     const idle = new FakeTransportApp(undefined, { unansweredWhy: "no worker shares its stores" });
     expect(() => start(idle)).toThrow(ConfigError.Option);
-    const wrapper = { enqueueResume: idle.enqueueResume.bind(idle) };
+    const wrapper = {
+      enqueueResume: idle.enqueueResume.bind(idle),
+      resolve: idle.resolve.bind(idle),
+    };
     expect(() => start(wrapper)).toThrow("not an application instance");
   });
 });
