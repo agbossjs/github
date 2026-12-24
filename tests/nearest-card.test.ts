@@ -292,19 +292,26 @@ describe("a request whose card's reference is not stored yet", () => {
 
 describe("what GitHub delivers", () => {
   it("lines that end in CR LF, as its web form writes them: a command keeps its reason", async () => {
-    await send({ body: "/approve looks good\r\n\r\nThanks" });
+    await send({ body: "/approve looks good\r\n\r\n> Thanks\r\n" });
     expect(app.resumes[0]?.request).toStrictEqual({
       pauseId: OLDER,
       decision: { approved: true, reason: "looks good" },
     });
   });
 
-  it("a bare command with a second line is a command, not free text", async () => {
-    await send({ body: "/approve\r\n\r\nLooks good" });
+  it("a command with more lines goes to the core as the person wrote it, never as a decision", async () => {
+    await send({ body: "/approve\r\n\r\nNo wait, do not pay" });
     expect(app.resumes[0]?.request).toStrictEqual({
       pauseId: OLDER,
-      decision: { approved: true },
+      reply: "/approve\n\nNo wait, do not pay",
     });
+  });
+
+  it("a command whose words name another request answers neither", async () => {
+    expect((await send({ body: `/approve the one with id ${"f".repeat(32)}` })).result).toBe(
+      "unclear",
+    );
+    expect(app.resumes).toStrictEqual([]);
   });
 
   it("a comment an app wrote with a person's token is not that person's answer", async () => {

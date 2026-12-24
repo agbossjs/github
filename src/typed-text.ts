@@ -45,14 +45,12 @@ export function closes(line: string, fence: string): boolean {
 
 /** Takes the HTML quotes and code blocks out, nested ones with the outer; one that is never closed runs to the end. */
 function splitHtml(body: string): SplitComment {
-  let typed = "";
-  let quoted = "";
+  const typed: string[] = [];
+  const quoted: string[] = [];
   let depth = 0;
   let from = 0;
   const take = (to: number): void => {
-    const part = body.slice(from, to);
-    if (depth === 0) typed += part;
-    else quoted += part;
+    (depth === 0 ? typed : quoted).push(body.slice(from, to));
     from = to;
   };
   for (const tag of body.matchAll(TAG)) {
@@ -64,7 +62,8 @@ function splitHtml(body: string): SplitComment {
     depth += isClosing ? -1 : 1;
   }
   take(body.length);
-  return { typed, quoted };
+  // a line of its own each: what is left out never makes one value of the text on both sides
+  return { typed: typed.join("\n"), quoted: quoted.join("") };
 }
 
 /** A login as a mention spells it: an App writes as `name[bot]` and is mentioned as `@name`. */

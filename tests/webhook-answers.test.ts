@@ -436,3 +436,15 @@ describe("the listener", () => {
     }
   });
 });
+
+describe("a command with more text below it", () => {
+  it("is told how a command is written, when the core cannot read it as an answer", async () => {
+    app.failures.push(new PauseError.UninterpretableReply({ message: "x" }));
+    const { result } = await send({ body: "/approve\n\nNo wait, do not pay" });
+    expect(result).toBe("uninterpretable");
+    expect(app.taken).toStrictEqual([]);
+    expect(await told()).toStrictEqual([
+      `${NOTE}I could not read that as an answer.\n\nA command is one line, with nothing below it: \`/approve <your reason>\` or \`/reject <your reason>\`.`,
+    ]);
+  });
+});
