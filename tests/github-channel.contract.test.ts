@@ -76,14 +76,12 @@ channelTransportContract({
       externalRef: sent.externalRef,
       anotherPod: () => new ContractChannel(client, client),
       actorOf: (user) => ({ id: LOGINS[user] }),
-      webhookRequest: (answer) =>
-        signed(
-          commentPayload({
-            login: LOGINS[answer.user],
-            body: commentOf(answer),
-            issue: isOffCard(answer) ? ELSEWHERE.number : THREAD.number,
-          }),
-        ),
+      webhookRequest: (answer) => {
+        const issue = isOffCard(answer) ? ELSEWHERE : THREAD;
+        const said = { login: LOGINS[answer.user], body: commentOf(answer) };
+        const { id } = fake.add(issue, said);
+        return signed(commentPayload({ ...said, commentId: id, issue: issue.number }));
+      },
       handle: async (request) => {
         const { status } = await webhook.handle(request);
         await webhook.settled(); // its person was told

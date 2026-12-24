@@ -48,6 +48,27 @@ describe("the comments a poll may offer", () => {
     ).toStrictEqual([15]);
   });
 
+  it("are none of a person who then wrote a command with more below it: what they want is not clear", () => {
+    const found = (body: string) =>
+      ids(
+        candidatesOf(
+          [
+            card(10, PAUSE),
+            comment(11, "alice", "/approve"),
+            comment(12, "bob", "/approve"),
+            comment(13, "alice", body),
+          ],
+          { id: 10, pauseId: PAUSE },
+          DEFAULT_ANSWER_RULES,
+        ),
+      );
+    expect(found("/approve\nno, wait")).toStrictEqual([12]);
+    expect(found(`/approve ${OTHER}\nno, wait`)).toStrictEqual([11, 12]);
+    // talk with a quote or a block takes nothing back
+    expect(found("done\n> pay?")).toStrictEqual([11, 12]);
+    expect(found("```\nlog\n```")).toStrictEqual([11, 12]);
+  });
+
   it("are none for a card that is not the pause's, or not there", () => {
     const comments = [card(10, OTHER), comment(11, "alice", "/approve")];
     expect(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES)).toStrictEqual(

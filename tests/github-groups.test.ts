@@ -226,6 +226,24 @@ describe("a team by poll", () => {
     await expect.poll(() => ask.isOpen()).toBe(false);
   });
 
+  test("a member's comment is offered again when GitHub's team lookup failed", async ({
+    app,
+    clock,
+  }) => {
+    fake.teams.set(FINANCE, { ann: "active" });
+    fake.teamStatus = 503;
+    const ask = await poll([{ group: FINANCE }], app, () => clock.advance(seconds(31)));
+    await expect.poll(teamCalls).toBe(1);
+    expect(await ask.isOpen()).toBe(true);
+    fake.teamStatus = undefined;
+    await expect
+      .poll(async () => {
+        await clock.advance(seconds(31));
+        return ask.isOpen();
+      })
+      .toBe(false);
+  });
+
   test("another person's is not, whatever team somebody writes into the card", async ({
     app,
     clock,

@@ -18,7 +18,7 @@ import {
 } from "../src/index.js";
 import { askApplication, askedApp, sqliteFilePerTest, world } from "./support/ask-application.js";
 import { THREAD } from "./support/target.js";
-import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { commentPayload, SECRET, signed, written } from "./support/webhook.js";
 
 const CARD_ID = 2_501_234_567;
 const ORDER = { orderId: "o-1", amount: 7 };
@@ -42,10 +42,11 @@ class Reader extends GitHubReadPort {
   }
   listComments(): Promise<CommentListing> {
     return Promise.resolve({
-      comments: posted.slice(0, 1).map((body) => ({
-        id: CARD_ID,
-        body,
-        login: "agboss",
+      comments: [
+        ...posted.slice(0, 1).map((body) => ({ id: CARD_ID, body, login: "agboss" })),
+        ...[...written].map(([id, { login, body }]) => ({ id, body, login })),
+      ].map((one) => ({
+        ...one,
         authorType: "User",
         association: "MEMBER",
         createdAt: "2026-01-05T09:00:00Z",
@@ -73,6 +74,7 @@ class MissingInputGitHub extends GitHubChannel<HoldMissingInputTask> {
 sqliteFilePerTest();
 const test = testWith(askApplication(MissingInputGitHub, [Writer, Reader]));
 beforeEach(() => {
+  written.clear();
   posted.length = 0;
 });
 

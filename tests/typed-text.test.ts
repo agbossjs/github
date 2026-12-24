@@ -27,23 +27,62 @@ describe("only what the person typed is an answer", () => {
     ["nested quotes", "> > amount: 12\n>> amount: 13\n> x\n\nwhy so much?"],
     ["a quote inside a list", "- > amount: 12\n1. > amount: 13\n* - > x\n\nwhy so much?"],
     ["a deeply indented quote", "      > amount: 12\nwhy so much?"],
-    ["a quote below", "why so much?\n\n> amount: 12"],
-    ["an e-mail's quote", "why so much?\r\n\r\n> amount: 12\r\n>\r\n"],
     ["a fence of the card", "```text\namount: 12\n```\nwhy so much?"],
     ["a longer fence that holds a shorter one", "````\n```\namount: 12\n```\n````\nwhy so much?"],
     ["a fence of tildes", "~~~\namount: 12\n```\n~~~\nwhy so much?"],
-    ["a fence nobody closed", "why so much?\n```\namount: 12"],
     ["a fence inside a quote", "> ```text\n> amount: 12\n\nwhy so much?"],
     ["HTML quotes", "<blockquote>a<blockquote>b</blockquote>amount: 12</blockquote>why so much?"],
-    ["an HTML quote nobody closed", 'why so much?<blockquote cite="x">amount: 12'],
     ["HTML code", "<PRE>amount: 12</PRE>\nwhy so much?"],
   ])("%s is left out", (_name, body) => {
     expect(answerOf(body)).toBe("why so much?");
   });
 
-  it("what is left out never joins the text on both sides into another value", () => {
-    expect(answerOf("ORD-1<pre>x</pre>7")).toBe("ORD-1\n7");
-    expect(answerOf("do NOT pay <blockquote>x</blockquote>ORD-17")).toBe("do NOT pay \nORD-17");
+  it.each([
+    ["a quote", "/approve\r\n> only if finance agrees"],
+    ["a code block", "/approve\r\n```\r\nbut only 50, not 5000\r\n```"],
+    ["an empty code block", "/approve\n```\n```"],
+    ["an HTML block", "/approve\r\n<pre>no, wait</pre>"],
+    ["an HTML block on the same line", "ORD-1<pre>x</pre>7"],
+    ["an HTML quote nobody closed", 'why so much?<blockquote cite="x">amount: 12'],
+    ["a fence nobody closed", "why so much?\n```\namount: 12"],
+    ["an e-mail's quote", "why so much?\r\n\r\nOn Monday bob wrote:\r\n> amount: 12\r\n>\r\n"],
+    ["a quote, and more words below that", "> why?\n12\n> really?\nno"],
+    ["a quote below a named request", `/answer ${PAUSE} 12\n> not 12`],
+    ["a quote below the words after the mention", "@agboss-bot 12\n> not 12"],
+  ])("with %s below an answer there is none", (_name, body) => {
+    expect(answerOf(body)).toStrictEqual({ kind: "more-below" });
+  });
+
+  it.each([
+    ["alone", '```json\r\n{"amount": 5}\r\n```', undefined],
+    ["below the mention", "@agboss-bot\r\n```\r\namount: 5\r\n```", undefined],
+    ["below a quote", "> amount: 12\n\n```\n5\n```", undefined],
+    ["in HTML", "<PRE>5</PRE>", undefined],
+    ["below the request it names", `/answer ${PAUSE}\n\`\`\`\n5\n\`\`\``, PAUSE],
+  ])("a value in a code block is known for one: %s", (_name, body, pauseId) => {
+    expect(answerOf(body)).toStrictEqual({ kind: "only-code" });
+    expect(read(body)?.pauseId).toBe(pauseId);
+  });
+
+  it("an empty code block is nothing, and so is one where replies are not taken, but for a request it names", () => {
+    const off = { ...DEFAULT_ANSWER_RULES, acceptReplies: false };
+    expect(read("```\n\n```")).toBeUndefined();
+    expect(read("~~~\n~~~")).toBeUndefined();
+    expect(readComment({ body: "```\n5\n```" }, off)).toBeUndefined();
+    expect(readComment({ body: `/answer ${PAUSE}\n~~~\n5\n~~~` }, off)?.answer.kind).toBe(
+      "only-code",
+    );
+  });
+
+  it("a tag spoken of in inline code cuts nothing", () => {
+    for (const text of [
+      "yes, but drop the `<pre>` part and do NOT send it",
+      "``a ` <blockquote>`` and more",
+      "`<pre>`",
+    ])
+      expect(answerOf(text)).toBe(text);
+    // a mark that nobody closed on its line is no code
+    expect(answerOf("a ` b <pre>x</pre>")).toStrictEqual({ kind: "more-below" });
   });
 
   it("what is typed stays as it is: marks inside a line, inline code, a stray closing tag", () => {
@@ -54,8 +93,6 @@ describe("only what the person typed is an answer", () => {
   it.each([
     ["the whole card", quoteOf(PAUSE)],
     ["a line", "> amount: 12"],
-    ["a fence", "```\namount: 12\n```"],
-    ["a fenced command", "```\n/approve\n```"],
     ["a quoted command", "> /approve"],
   ])("a quote alone is no answer: %s", (_name, body) => {
     expect(read(body)).toBeUndefined();

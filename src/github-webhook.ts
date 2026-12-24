@@ -5,10 +5,12 @@ import { CommentAnswerer, type AnswererOptions } from "./comment-answerer.js";
 import { CommentBinding } from "./comment-binding.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
+import { Explanations } from "./explanations.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
 import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
+import { StandingComment } from "./standing-comment.js";
 import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubWritePort } from "./github-write-port.js";
 import type { GitHubWebhookApp } from "./webhook-app.js";
@@ -85,11 +87,13 @@ export class GitHubWebhook {
     this.#ledger = new DeliveryLedger(clock, LEDGER_AGE_MS, LEDGER_SIZE);
     this.#teller = new PersonTeller(settings.writer, (error) => settings.onError?.(error));
     const rules = answerRulesOf(settings.rules);
-    const binding = new CommentBinding(app.resolve(RateLimitRepository));
     const { reader } = settings;
+    const binding = new CommentBinding(app.resolve(RateLimitRepository));
+    const checks = { binding, standing: new StandingComment(reader, clock) };
+    const explanations = new Explanations(this.#teller);
     const onError = (error: unknown): void => settings.onError?.(error);
     const recorder = new AnswerRecorder(app, { reader, clock, onError });
-    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller, binding, recorder);
+    this.#answerer = new CommentAnswerer(app, settings, rules, explanations, checks, recorder);
   }
 
   /** Handles one delivery and tells the inbound metric of it once (#1612), whatever came of it. */

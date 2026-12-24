@@ -16,6 +16,8 @@ export interface FoundPause {
   readonly pauseId: string;
   readonly tenantId: string;
   readonly isOpen: boolean;
+  /** It waits for a missing value, not for a decision: words below its card are for it. */
+  readonly takesValue: boolean;
   /** The teams it is for; absent: none. */
   readonly assigneeGroups?: readonly string[];
 }
@@ -94,11 +96,15 @@ export async function pauseById(
 const isOfChannel = (pause: ChannelPause, { channel }: LookupOptions): boolean =>
   pause.channel === channel;
 
-const foundPause = ({ pauseId, tenantId, status, assigneeGroups }: ChannelPause): FoundPause => ({
-  pauseId,
-  tenantId,
-  isOpen: status === PauseStatus.Pending,
-  ...(assigneeGroups === undefined ? {} : { assigneeGroups }),
+/** The target of the core's `HoldMissingInputTask`. */
+const MISSING_INPUT_TARGET = "agboss-hold-missing-input";
+
+const foundPause = (pause: ChannelPause): FoundPause => ({
+  pauseId: pause.pauseId,
+  tenantId: pause.tenantId,
+  isOpen: pause.status === PauseStatus.Pending,
+  takesValue: pause.target === MISSING_INPUT_TARGET,
+  ...(pause.assigneeGroups === undefined ? {} : { assigneeGroups: pause.assigneeGroups }),
 });
 
 /** The card id a pause recorded, when its card is on the comment's thread (GitHub's names are case-insensitive, so is this) and above it. */

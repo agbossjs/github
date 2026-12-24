@@ -1,36 +1,23 @@
 import type { W3CTraceContext } from "@agboss/core";
 import { isAddressed } from "./addressed.js";
 import type { AnswerRecorder } from "./answer-recorder.js";
-import { lostTextOf, UNCHECKED, type Verdict } from "./answer-refusal.js";
-import { isMixedCommand, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
+import type { Verdict } from "./answer-refusal.js";
+import { isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { UNCLEAR, type CommentPlace } from "./card-thread.js";
 import type { CommentBinding } from "./comment-binding.js";
 import { isHeard } from "./eligibility.js";
+import type { Explanations } from "./explanations.js";
+import type { GitHubComment } from "./github-comment.js";
 import { issueKeyOf } from "./issue-ref.js";
 import { pauseAbove, pauseById, type FoundPause, type LookupOptions } from "./pause-lookup.js";
-import type { Addressee, PersonTeller } from "./person-teller.js";
-import { SaidNotes } from "./said-notes.js";
+import type { Addressee } from "./person-teller.js";
+import type { StandingComment } from "./standing-comment.js";
+import { NOT_USABLE, notClear, WITHDRAWN } from "./unusable-answer.js";
 import type { GitHubWebhookApp } from "./webhook-app.js";
 import type { IssueCommentEvent } from "./webhook-payload.js";
 
 const verdict = (status: number, result: string): Verdict => ({ status, result });
-
-/** The words are for a request, and nobody can say which: never guessed. The channel is named: another one of the thread may have taken them. */
-const notClear = (channel: string): Verdict => ({
-  status: 202,
-  result: UNCLEAR,
-  text: `Nothing was recorded for the channel "${channel}": I cannot tell which of its requests you mean. Please name it: \`/approve <id>\`, \`/reject <id>\` or \`/answer <id> <your answer>\`, with the id on its card.`,
-});
-
-/** With more lines than its own a command is only words, and most requests take no words: how to write it is said too. */
-const withHint = (answer: GitHubAnswer, told: Verdict): Verdict =>
-  isMixedCommand(answer) && told.result === "uninterpretable"
-    ? {
-        ...told,
-        text: `${String(told.text)}\n\nA command is one line, with nothing below it: \`/approve <your reason>\` or \`/reject <your reason>\`.`,
-      }
-    : told;
 
 export interface AnswererOptions extends LookupOptions {
   /**
@@ -42,6 +29,7 @@ export interface AnswererOptions extends LookupOptions {
 
 /** What a comment is told apart by: who wrote it where, and whether it is clearly meant for the bot that asked `pauseId`. */
 interface Commenter extends Addressee {
+  readonly comment: GitHubComment;
   readonly at: CommentPlace;
   isMeant(pauseId: string): boolean;
 }
@@ -50,20 +38,18 @@ interface Commenter extends Addressee {
  * Records what a comment says as the answer of the pause it belongs to, as the person GitHub says wrote it; whether that
  * person may answer is the core's. Someone whose answer to a pause of this channel is not taken is told why, when it was
  * clearly meant for the bot: a command, or a comment that `isAddressed`. Any other talk on the thread is passed over.
- * An answer lost for a reason of ours is told whoever it was meant for, once for an ask and an outage. A person is told
- * once for a request why their words were not taken, so that a robot with an account like a person's gets no second
- * answer to answer.
+ * An answer lost for a reason of ours is told whoever it was meant for. How often a person is told: `Explanations`.
  */
 export class CommentAnswerer {
-  readonly #lost = new SaidNotes();
-  readonly #explained = new SaidNotes();
-
   constructor(
     private readonly app: GitHubWebhookApp,
     private readonly options: AnswererOptions,
     private readonly rules: GitHubAnswerRules,
-    private readonly teller: PersonTeller,
-    private readonly binding: CommentBinding,
+    private readonly explanations: Explanations,
+    private readonly checks: {
+      readonly binding: CommentBinding;
+      readonly standing: StandingComment;
+    },
     private readonly recorder: AnswerRecorder,
   ) {}
 
@@ -81,12 +67,18 @@ export class CommentAnswerer {
       return read.isCommand ? verdict(202, "refused") : verdict(202, "not-heard");
     const commenter = {
       issue,
+      comment,
       login: sender.login,
       at: { issue, commentId: comment.id },
       isMeant: (pauseId: string) =>
         read.isCommand || isAddressed(comment.body, pauseId, this.options.botLogin),
     };
-    return this.#answerAs(commenter, read, traceContext);
+    try {
+      return await this.#answerAs(commenter, read, traceContext);
+    } catch (error) {
+      this.checks.standing.failed(issue, comment.id);
+      throw error;
+    }
   }
 
   async #answerAs(
@@ -100,12 +92,12 @@ export class CommentAnswerer {
       found = await this.#find(read, person.at, isMeant);
     } catch (error) {
       // whether the thread has an ask of ours is not known: only a comment meant for the bot is told
-      if (isMeant) this.#tellLost(person, read.pauseId, error);
+      if (isMeant) this.explanations.tellLost(person, read.pauseId, error);
       throw error;
     }
     if (found === UNCLEAR) {
       const unclear = notClear(this.options.channel);
-      if (isMeant) this.#explain(person, issueKeyOf(person.issue), unclear);
+      if (isMeant) this.explanations.explain(person, issueKeyOf(person.issue), unclear);
       return unclear;
     }
     // "thanks!" below a closed request is for nobody
@@ -128,49 +120,39 @@ export class CommentAnswerer {
 
   async #answerPause(
     found: FoundPause,
-    answer: GitHubAnswer,
+    answer: ReadComment["answer"],
     person: Commenter,
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
+    const isMeant = person.isMeant(found.pauseId);
+    if (!isUsable(answer)) {
+      const told = NOT_USABLE[answer.kind];
+      if (isMeant || found.takesValue) this.explanations.explain(person, found.pauseId, told);
+      return told;
+    }
     try {
-      const { login, at } = person;
-      // the same comment, delivered again, never answers a second request
-      const told = (await this.binding.bind(at.issue, at.commentId, found.pauseId))
-        ? await this.recorder.record(found, answer, login, traceContext)
-        : notClear(this.options.channel);
-      if (told.text === undefined) this.#lost.clear();
-      else if (person.isMeant(found.pauseId))
-        // a membership nobody could check says nothing yet of the person: the next answer may be told more
-        this.#explain(
-          person,
-          `${found.pauseId}${told === UNCHECKED ? " unchecked" : ""}`,
-          withHint(answer, told),
-        );
+      const told = await this.#record(found, answer, person, traceContext);
+      if (told.result === "recorded") this.explanations.recovered();
+      else if (isMeant && told.text !== undefined)
+        this.explanations.explain(person, found.pauseId, told);
       return told;
     } catch (error) {
-      this.#tellLost(person, found.pauseId, error);
+      this.explanations.tellLost(person, found.pauseId, error);
       throw error;
     }
   }
 
-  /** Says why the words were not taken, once for the person and the request (`about`; the thread, when none is known). */
-  #explain(person: Addressee, about: string, { text = "" }: Verdict): void {
-    const key = `${person.login} ${about}`;
-    if (this.#explained.has(key)) return;
-    this.#explained.add(key);
-    this.teller.tell(person, text, () => {
-      this.#explained.remove(key);
-    });
-  }
-
-  /** Asks to comment again, once for the ask in this outage; `pauseId` absent: the ask is not known, the thread is. */
-  #tellLost(person: Addressee, pauseId: string | undefined, error: unknown): void {
-    const thread = issueKeyOf(person.issue);
-    const ask = pauseId ?? thread;
-    if (this.#lost.has(ask) || this.#lost.has(thread)) return;
-    this.#lost.add(ask);
-    this.teller.tell(person, lostTextOf(error), () => {
-      this.#lost.remove(ask);
-    });
+  async #record(
+    found: FoundPause,
+    answer: GitHubAnswer,
+    { issue, comment, login }: Commenter,
+    traceContext: W3CTraceContext | undefined,
+  ): Promise<Verdict> {
+    const { binding, standing } = this.checks;
+    if (!(await standing.holds(issue, comment))) return WITHDRAWN;
+    // the same comment, delivered again, never answers a second request
+    if (!(await binding.bind(issue, comment.id, found.pauseId)))
+      return notClear(this.options.channel);
+    return this.recorder.record(found, answer, login, traceContext);
   }
 }

@@ -37,10 +37,7 @@ describe("reading a comment", () => {
       "/approve\u2028no",
     ]) {
       const { answer, isCommand } = read(body) ?? {};
-      expect(answer).toStrictEqual({
-        kind: "reply",
-        reply: body.replaceAll("\r\n", "\n").trim(),
-      });
+      expect(answer).toStrictEqual({ kind: "more-below" });
       expect(isCommand).toBe(true);
     }
     expect(read("\n\n/approve ok\n \n")?.answer).toStrictEqual({
@@ -75,7 +72,7 @@ describe("reading a comment", () => {
     const off = answerRulesOf({ acceptReplies: false });
     expect(read(`/approve ${ID}\nno, wait`, off)).toMatchObject({
       pauseId: ID,
-      answer: { kind: "reply", reply: `/approve ${ID}\nno, wait` },
+      answer: { kind: "more-below" },
     });
   });
 
@@ -97,6 +94,7 @@ describe("reading a comment", () => {
 
   it("reads a command after blank lines and with Windows line ends", () => {
     expect(read("\r\n /approve ok\r\nmore")?.answer.kind).toBe("reply");
+    expect(read("\r\n/approve ok\r\nmore")?.answer.kind).toBe("more-below");
     expect(read(" \n\t\n/reject  no\r\n")?.answer).toStrictEqual({
       kind: "decision",
       decision: { approved: false, reason: "no" },

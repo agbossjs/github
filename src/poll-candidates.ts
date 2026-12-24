@@ -1,5 +1,4 @@
-import type { GitHubAnswer } from "./answer.js";
-import { readComment } from "./answer.js";
+import { isUsable, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { isLostCard } from "./card-thread.js";
 import { isHeard } from "./eligibility.js";
@@ -36,9 +35,7 @@ export function candidatesOf(
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
-      // below a card that somebody edited, nobody can say which request a comment is for
-      if (isLostCard(comment)) positional = undefined;
-      else positional = pauseIdOfCard(comment.body) ?? positional;
+      positional = pauseBelow(comment, positional);
       continue;
     }
     if (refused.has(candidateIdOf(comment))) {
@@ -46,13 +43,21 @@ export function candidatesOf(
       supersededBefore.set(comment.login, comment.id);
       continue;
     }
-    const answer = answerOf(comment, { positional, pauseId: card.pauseId }, rules, own.login);
-    if (answer !== undefined) found.push({ comment, answer });
+    const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
+    if (read === undefined) continue;
+    const { answer, isCommand } = read;
+    if (isUsable(answer)) found.push({ comment, answer });
+    // "/approve", then "/approve" and "no wait" below it: what this person wants is not clear any more
+    else if (isCommand) supersededBefore.set(comment.login, comment.id);
   }
   return inOfferOrder(
     found.filter((one) => one.comment.id > (supersededBefore.get(one.comment.login) ?? 0)),
   );
 }
+
+/** The pause that comments below this one of the channel are for; below a card that somebody edited, nobody can say. */
+const pauseBelow = (comment: GitHubComment, before: string | undefined): string | undefined =>
+  isLostCard(comment) ? undefined : (pauseIdOfCard(comment.body) ?? before);
 
 const NONE_REFUSED: ReadonlySet<string> = new Set();
 
@@ -63,18 +68,18 @@ const NONE_REFUSED: ReadonlySet<string> = new Set();
 export const candidateIdOf = (comment: GitHubComment): string => String(comment.id);
 
 /** What `comment` says to the pause `pauseId`, when it is heard and meant for it; `botLogin` wrote the card. */
-function answerOf(
+function readFor(
   comment: GitHubComment,
   { positional, pauseId }: { readonly positional: string | undefined; readonly pauseId: string },
   rules: GitHubAnswerRules,
   botLogin: string,
-): GitHubAnswer | undefined {
+): ReadComment | undefined {
   const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined) return undefined;
   const isPositional =
     positional === pauseId && read.quoted.every((quotedId) => quotedId === pauseId);
   const isMeant = read.pauseId === undefined ? isPositional : read.pauseId === pauseId;
-  return isMeant ? read.answer : undefined;
+  return isMeant ? read : undefined;
 }
 
 /** Commands, oldest first; then the newest free-text reply, if any. */

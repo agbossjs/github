@@ -9,6 +9,7 @@ import { issueKeyOf } from "../../src/issue-ref.js";
 import { openingOf } from "../../src/marker.js";
 import { ASKED_AT } from "./asks.js";
 import type { FakeApp } from "./fake-app.js";
+import { written } from "./webhook.js";
 
 const threadOf = (issue: ListCommentsRequest["issue"]): string => issueKeyOf(issue).toLowerCase();
 
@@ -37,7 +38,12 @@ export class FakeThread {
   /** What GitHub says of a person and a team; default: not of it. */
   onTeam: (request: TeamMemberRequest) => Promise<boolean> = () => Promise.resolve(false);
 
-  constructor(private readonly app: FakeApp) {}
+  /** The delivered comments that somebody deleted since. */
+  readonly deleted = new Set<number>();
+
+  constructor(private readonly app: FakeApp) {
+    written.clear();
+  }
 
   isTeamMember(request: TeamMemberRequest): Promise<boolean> {
     this.teamRequests.push(request);
@@ -61,7 +67,11 @@ export class FakeThread {
         },
       ];
     });
-    const comments = [...cards, ...this.others]
+    const delivered = [...written].flatMap(([id, { thread, login, body }]): Written[] => {
+      const isShown = thread === threadOf(request.issue) && !this.deleted.has(id);
+      return isShown && !this.others.some((one) => one.id === id) ? [{ id, login, body }] : [];
+    });
+    const comments = [...cards, ...delivered, ...this.others]
       .filter(({ at = ASKED_AT }) => at >= (request.since ?? new Date(0)))
       .map(commentOf);
     return Promise.resolve({ comments, isUnchanged: false });
