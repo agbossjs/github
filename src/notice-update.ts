@@ -1,11 +1,11 @@
+import type { PauseAssignment } from "@agboss/core";
 import type { CardUpdate } from "./card.js";
 
 /** The few fields of a pause's notices the card reads: each notice type is a subset of this. */
-interface NoticeFacts {
+interface NoticeFacts extends PauseAssignment {
   readonly reason?: unknown;
   readonly actor?: { readonly id: string };
   readonly expiresAt?: Date;
-  readonly assignees?: readonly string[];
 }
 
 const when = (at: Date | undefined): string =>
@@ -33,10 +33,15 @@ export const expiringUpdate = (event: NoticeFacts): CardUpdate => ({
   isClosing: false,
 });
 
-export const reassignedUpdate = (event: NoticeFacts): CardUpdate => ({
-  status: `Reassigned${event.assignees === undefined ? "" : ` to ${event.assignees.map((one) => `\`${plain(one)}\``).join(", ")}`}. Waiting for an answer.`,
-  isClosing: false,
-});
+export function reassignedUpdate({ assignees = [], assigneeGroups = [] }: NoticeFacts): CardUpdate {
+  const names = [...assigneeGroups, ...assignees].map((one) => `\`${plain(one)}\``);
+  const to = names.length === 0 ? "" : ` to ${names.join(", ")}`;
+  return {
+    status: `Reassigned${to}. Waiting for an answer.`,
+    isClosing: false,
+    assignment: { assignees, assigneeGroups },
+  };
+}
 
 export const notTakenUpdate = (event: NoticeFacts): CardUpdate => ({
   status: `Answered${byOf(event.actor)}, but the run ended first (${String(event.reason)}): the answer was not applied.`,

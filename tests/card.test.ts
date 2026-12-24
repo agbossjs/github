@@ -31,12 +31,13 @@ describe("the card", () => {
       ...ask,
       toolCall: { tool: "refund", summary: "pay 10" },
       expiresAt: new Date("2026-01-06T09:00:00Z"),
-      assignees: ["alice", "acme/finance", "bob[bot]"],
+      assignees: ["alice", "bob[bot]"],
+      assigneeGroups: ["acme/finance"],
     });
     expect(card).toContain('"amount": 10');
     expect(card).toContain("Tool: refund\nSummary: pay 10");
     expect(card).toContain("Expires: 2026-01-06T09:00:00.000Z");
-    expect(card).toContain("cc @alice @acme/finance @bob[bot]");
+    expect(card).toContain("cc @acme/finance @alice @bob[bot]");
   });
 
   it("mentions no one whose name is not a login or a team slug", () => {
@@ -109,6 +110,7 @@ describe("a notice's update of the card", () => {
     expect(reassignedUpdate({ assignees: ["al ice", "bob"] })).toStrictEqual({
       status: "Reassigned to `alice`, `bob`. Waiting for an answer.",
       isClosing: false,
+      assignment: { assignees: ["al ice", "bob"], assigneeGroups: [] },
     });
     expect(reassignedUpdate({}).status).toBe("Reassigned. Waiting for an answer.");
     expect(notTakenUpdate({ reason: "cancelled", actor: { id: "bob" } })).toStrictEqual({

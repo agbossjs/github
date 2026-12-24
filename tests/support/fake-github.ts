@@ -35,6 +35,7 @@ export const BOT_LOGIN = "agboss-bot";
 
 const COMMENTS = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/u;
 const COMMENT = /^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/(\d+)$/u;
+const MEMBERSHIP = /^\/orgs\/([^/]+)\/teams\/([^/]+)\/memberships\/([^/]+)$/u;
 const TOKEN = /^\/app\/installations\/([^/]+)\/access_tokens$/u;
 
 /**
@@ -48,6 +49,10 @@ export class FakeGitHub {
   readonly edits = new Map<number, number>();
   /** The next answers to give instead of the real ones. */
   readonly scripted: { status: number; headers?: Record<string, string> }[] = [];
+  /** The people of each team (`org/slug`), with how GitHub lists them. */
+  readonly teams = new Map<string, Record<string, "active" | "pending">>();
+  /** What GitHub answers about any team instead (no permission, a failure). */
+  teamStatus: number | undefined;
   /** The token an installation call hands out, and when it ends. */
   installationToken = { token: "inst-token-1", expiresAt: "2099-01-01T00:00:00Z" };
   /** The `Authorization` values the fake accepts; empty: all. */
@@ -168,7 +173,20 @@ export class FakeGitHub {
     if (list !== null) return this.#comments(list, seen.method, url, raw, req);
     const one = COMMENT.exec(url.pathname);
     if (one !== null && seen.method === "PATCH") return this.#update(one, raw);
+    const member = MEMBERSHIP.exec(url.pathname);
+    if (member !== null && seen.method === "GET") return this.#membership(member);
     return { status: 404, body: {} };
+  }
+
+  #membership([, org = "", slug = "", login = ""]: RegExpExecArray): {
+    status: number;
+    body?: unknown;
+  } {
+    if (this.teamStatus !== undefined) return { status: this.teamStatus, body: {} };
+    const state = this.teams.get(`${org}/${slug}`)?.[login];
+    return state === undefined
+      ? { status: 404, body: {} }
+      : { status: 200, body: { state, role: "member" } };
   }
 
   #comments(

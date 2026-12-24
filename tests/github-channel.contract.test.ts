@@ -1,6 +1,7 @@
 import { ChannelOutcomeKind } from "@agboss/core";
 import {
   channelTransportContract,
+  type ChannelTransportContext,
   type ChannelTransportHarness,
 } from "@agboss/core/testing/contracts";
 import {
@@ -10,7 +11,7 @@ import {
 } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
 import { GitHubChannel, GitHubWebhook, type GitHubIssueRef } from "../src/index.js";
-import { pauseIdOfCard } from "../src/marker.js";
+import { NOTE_OPENING, pauseIdOfCard } from "../src/marker.js";
 import { pollAsk, sendAsk } from "./support/asks.js";
 import { clientOver } from "./support/client.js";
 import { FakeGitHub } from "./support/fake-github.js";
@@ -33,6 +34,9 @@ const LOGINS = {
   [TransportUser.Unauthorized]: "mallory",
 } as const;
 
+/** Told of an answer that may be recorded yet: the contract's `told()` is of answers refused, and this is none. */
+const NOT_RECORDED = "This was not recorded. Please comment again.";
+
 const isOffCard = (answer: TransportAnswer): boolean =>
   answer.delivery === TransportDelivery.OffCard;
 
@@ -41,7 +45,11 @@ const commentOf = (answer: TransportAnswer): string =>
 
 channelTransportContract({
   name: "GitHub",
-  async harness({ app, clock }): Promise<ChannelTransportHarness> {
+  async harness({
+    app,
+    clock,
+    channel: channelName,
+  }: ChannelTransportContext): Promise<ChannelTransportHarness> {
     const fake = await new FakeGitHub().start();
     const client = await clientOver(fake, clock);
     const channel = new ContractChannel(client, client);
@@ -50,7 +58,8 @@ channelTransportContract({
       reader: client,
       secrets: [SECRET],
       clock,
-      channel: "refund-approval-channel",
+      channel: channelName,
+      allTenants: true,
     });
     const cardsOf = (pauseId: string) =>
       fake.comments("acme", "ledger", 7).filter((one) => pauseIdOfCard(one.body) === pauseId);
@@ -59,6 +68,9 @@ channelTransportContract({
       externalRef: string;
     };
     await channel.send(sendAsk({ pauseId: REPLACED }));
+    const poll = (pauseId: string) =>
+      channel.poll(pollAsk({ pauseId, externalRef: sent.externalRef }));
+    let polled = "";
     return {
       channel,
       externalRef: sent.externalRef,
@@ -72,16 +84,25 @@ channelTransportContract({
             issue: isOffCard(answer) ? ELSEWHERE.number : THREAD.number,
           }),
         ),
-      handle: async (request) => (await webhook.handle(request)).status,
+      handle: async (request) => {
+        const { status } = await webhook.handle(request);
+        await webhook.settled(); // its person was told
+        return status;
+      },
       natFree: async (answer) => {
         fake.add(isOffCard(answer) ? ELSEWHERE : THREAD, {
           login: LOGINS[answer.user],
           body: commentOf(answer),
         });
-        return await channel.poll(
-          pollAsk({ pauseId: answer.pauseId, externalRef: sent.externalRef }),
-        );
+        polled = answer.pauseId;
+        return await poll(polled);
       },
+      natFreeAgain: () => poll(polled),
+      told: () =>
+        fake
+          .comments("acme", "ledger", THREAD.number)
+          .map((one) => one.body)
+          .filter((body) => body.startsWith(NOTE_OPENING) && !body.includes(NOT_RECORDED)),
       upstreamEdits: (pauseId) =>
         cardsOf(pauseId).reduce((sum, one) => sum + (fake.edits.get(one.id) ?? 0), 0),
       isReplaced: (pauseId) =>

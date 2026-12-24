@@ -57,6 +57,14 @@ export function withRegion(body: string, name: string, text: string): string {
   return `${body.slice(0, start + open.length)}${text}${body.slice(end)}`;
 }
 
+/** The text of a card's region; empty when it has none. */
+export function regionIn(body: string, name: string): string {
+  const open = `<!-- agboss-${name} -->`;
+  const start = body.indexOf(open);
+  const end = body.indexOf(`<!-- /agboss-${name} -->`, start);
+  return Math.min(start, end) < 0 ? "" : body.slice(start + open.length, end);
+}
+
 /** A region as a card writes it. */
 export const regionOf = (name: string, text: string): string =>
   `<!-- agboss-${name} -->${text}<!-- /agboss-${name} -->`;

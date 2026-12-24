@@ -1,7 +1,7 @@
 import type { W3CTraceContext } from "@agboss/core";
-import { actorOf } from "./actor.js";
 import { isAddressed } from "./addressed.js";
-import { refusalOf, type Verdict } from "./answer-refusal.js";
+import type { AnswerRecorder } from "./answer-recorder.js";
+import { lostTextOf, UNCHECKED, type Verdict } from "./answer-refusal.js";
 import { readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { UNCLEAR, type CommentPlace } from "./card-thread.js";
@@ -15,9 +15,6 @@ import type { GitHubWebhookApp } from "./webhook-app.js";
 import type { IssueCommentEvent } from "./webhook-payload.js";
 
 const verdict = (status: number, result: string): Verdict => ({ status, result });
-
-/** GitHub sends a failed delivery again only when somebody asks it to, so the person is asked to. */
-const NOT_RECORDED = "This was not recorded. Please comment again.";
 
 /** The words are for a request, and nobody can say which: never guessed. The channel is named: another one of the thread may have taken them. */
 const notClear = (channel: string): Verdict => ({
@@ -58,6 +55,7 @@ export class CommentAnswerer {
     private readonly rules: GitHubAnswerRules,
     private readonly teller: PersonTeller,
     private readonly binding: CommentBinding,
+    private readonly recorder: AnswerRecorder,
   ) {}
 
   /** What came of the comment; throws when its answer could not be recorded. */
@@ -94,7 +92,7 @@ export class CommentAnswerer {
       found = await this.#find(read, person.at, isMeant);
     } catch (error) {
       // whether the thread has an ask of ours is not known: only a comment meant for the bot is told
-      if (isMeant) this.#tellLost(person, read.pauseId);
+      if (isMeant) this.#tellLost(person, read.pauseId, error);
       throw error;
     }
     if (found === UNCLEAR) {
@@ -127,12 +125,18 @@ export class CommentAnswerer {
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
     try {
-      const told = await this.#record(found, answer, person, traceContext);
+      const { login, at } = person;
+      // the same comment, delivered again, never answers a second request
+      const told = (await this.binding.bind(at.issue, at.commentId, found.pauseId))
+        ? await this.recorder.record(found, answer, login, traceContext)
+        : notClear(this.options.channel);
       if (told.text === undefined) this.#lost.clear();
-      else if (person.isMeant(found.pauseId)) this.#explain(person, found.pauseId, told);
+      else if (person.isMeant(found.pauseId))
+        // a membership nobody could check says nothing yet of the person: the next answer may be told more
+        this.#explain(person, `${found.pauseId}${told === UNCHECKED ? " unchecked" : ""}`, told);
       return told;
     } catch (error) {
-      this.#tellLost(person, found.pauseId);
+      this.#tellLost(person, found.pauseId, error);
       throw error;
     }
   }
@@ -148,41 +152,13 @@ export class CommentAnswerer {
   }
 
   /** Asks to comment again, once for the ask in this outage; `pauseId` absent: the ask is not known, the thread is. */
-  #tellLost(person: Addressee, pauseId: string | undefined): void {
+  #tellLost(person: Addressee, pauseId: string | undefined, error: unknown): void {
     const thread = issueKeyOf(person.issue);
     const ask = pauseId ?? thread;
     if (this.#lost.has(ask) || this.#lost.has(thread)) return;
     this.#lost.add(ask);
-    this.teller.tell(person, NOT_RECORDED, () => {
+    this.teller.tell(person, lostTextOf(error), () => {
       this.#lost.remove(ask);
     });
-  }
-
-  async #record(
-    { pauseId, tenantId }: FoundPause,
-    answer: GitHubAnswer,
-    { login, at }: Commenter,
-    traceContext: W3CTraceContext | undefined,
-  ): Promise<Verdict> {
-    // the same comment, delivered again, never answers a second request
-    if (!(await this.binding.bind(at.issue, at.commentId, pauseId)))
-      return notClear(this.options.channel);
-    const said =
-      answer.kind === "decision" ? { decision: answer.decision } : { reply: answer.reply };
-    try {
-      await this.app.enqueueResume(
-        { pauseId, ...said },
-        {
-          tenantId,
-          actor: actorOf(login),
-          ...(traceContext === undefined ? {} : { traceContext }),
-        },
-      );
-      return verdict(200, "recorded");
-    } catch (error) {
-      const refusal = refusalOf(error);
-      if (refusal === undefined) throw error;
-      return refusal;
-    }
   }
 }

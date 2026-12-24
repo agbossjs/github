@@ -11,6 +11,7 @@ import {
   type ChannelPauseTimeoutChangedEvent,
   type ChannelPollAsk,
   type ChannelPollOutcome,
+  type ChannelVerifies,
   type Clock,
   type Logger,
   type PauseInputOf,
@@ -49,6 +50,9 @@ export interface GitHubAsk<TTarget> {
  * the target's `permitAnswer`; the channel only says who the person is.
  */
 export abstract class GitHubChannel<TTarget> implements ChannelHandler<TTarget> {
+  /** What the webhook and the poll verify of a person: membership of a team, asked at the time of the answer. It names no organisation. */
+  readonly verifies: ChannelVerifies = { groups: true };
+
   constructor(
     protected readonly writer: GitHubWritePort,
     protected readonly reader: GitHubReadPort,

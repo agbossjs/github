@@ -1,25 +1,22 @@
+import type { PauseAssignment } from "@agboss/core";
 import { fenced } from "./fence.js";
+import { mentionsOf, PEOPLE } from "./mentions.js";
 import { howToAnswer, missingInputLines, missingInputOf } from "./missing-input.js";
 import { openingOf, regionOf, withRegion } from "./marker.js";
 
 /** What a card is rendered from: the pause's ask, as `send` got it. */
-export interface CardAsk {
+export interface CardAsk extends PauseAssignment {
   readonly pauseId: string;
   /** What it asks, as the core hands it over (sensitive fields masked). */
   readonly input: unknown;
   readonly toolCall?: { readonly tool: string; readonly summary?: string };
   readonly expiresAt?: Date;
-  readonly assignees?: readonly string[];
 }
 
 /** GitHub refuses a comment over 65536 characters; the parts of a card together stay well under, whatever the ask is. */
 const MAX_INPUT_LENGTH = 20_000;
 const MAX_TOOL_LENGTH = 5_000;
 const MAX_SHAPE_LENGTH = 5_000;
-const MAX_MENTIONS = 50;
-
-const LOGIN =
-  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$|^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/u;
 
 /**
  * Text from the pause's own input, made inert: an HTML comment opener is broken by a zero-width space, so nothing in an
@@ -42,18 +39,6 @@ function inputText(input: unknown): string {
   if (missing !== undefined) return missingInputLines(missing).join("\n");
   // the core hands over JSON data: undefined is the only value with no JSON text
   return input === undefined ? "" : JSON.stringify(input, null, 2);
-}
-
-/** The mentions the card notifies: only well-formed logins and `org/team` slugs, never a text taken as it came. */
-function mentionsOf(assignees: readonly string[] | undefined): string {
-  const valid = (assignees ?? []).filter((one) => LOGIN.test(one));
-  if (valid.length === 0) return "";
-  const left = valid.length - MAX_MENTIONS;
-  const more = left > 0 ? ` and ${String(left)} more` : "";
-  return `\n\ncc ${valid
-    .slice(0, MAX_MENTIONS)
-    .map((one) => `@${one}`)
-    .join(" ")}${more}`;
 }
 
 /** The heading of every card: a comment that quotes it is about the ask. */
@@ -87,7 +72,7 @@ export function renderCard(ask: CardAsk): string {
     `### ${CARD_TITLE}`,
     "",
     fenced(inert(`${tool}${clip(inputText(ask.input), MAX_INPUT_LENGTH)}`)),
-    `${mentionsOf(ask.assignees)}${expires}`,
+    `${regionOf(PEOPLE, mentionsOf(ask))}${expires}`,
     "",
     `**Status:** ${regionOf("status", OPEN_STATUS)}`,
     `<!-- agboss-state -->open<!-- /agboss-state -->${regionOf("instructions", instructionsOf(ask.input))}`,
@@ -105,12 +90,17 @@ export interface CardUpdate {
   readonly status: string;
   /** Whether the pause is over: the instructions come off and the card stays closed. */
   readonly isClosing: boolean;
+  /** Whom the pause is for from now on; absent: nothing changed. */
+  readonly assignment?: PauseAssignment;
 }
 
 /** The card with `update` applied; a closed card takes only a closing update (a late reminder never reopens it). */
 export function updatedCard(body: string, update: CardUpdate): string {
   if (isClosed(body) && !update.isClosing) return body;
-  const withStatus = withRegion(body, "status", update.status);
+  const { assignment } = update;
+  const forWhom =
+    assignment === undefined ? body : withRegion(body, PEOPLE, mentionsOf(assignment));
+  const withStatus = withRegion(forWhom, "status", update.status);
   if (!update.isClosing) return withStatus;
   return withRegion(withRegion(withStatus, "state", "closed"), "instructions", "\n");
 }

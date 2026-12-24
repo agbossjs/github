@@ -66,13 +66,16 @@ describe("the card of a missing input", () => {
 
 describe("a card always fits a GitHub comment", () => {
   const huge = "x😀".repeat(50_000);
-  const assignees = Array.from({ length: 1_000 }, (_, i) => `acme/${"t".repeat(90)}${String(i)}`);
+  const assigneeGroups = Array.from(
+    { length: 1_000 },
+    (_, i) => `acme/${"t".repeat(90)}${String(i)}`,
+  );
   it.each<[string, unknown]>([
     ["a long input", { huge }],
     ["a long missing input", askOf(field(huge), field("b"))],
   ])("%s, tool call and list of people: all cut, no character split", (_name, input) => {
     const toolCall = { tool: "refund", summary: huge };
-    const card = renderCard({ pauseId, input, toolCall, assignees });
+    const card = renderCard({ pauseId, input, toolCall, assigneeGroups });
     expect(card.length).toBeLessThan(60_000);
     expect(card).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
     expect(card).toMatch(/\.\.\. \(\d+ more characters not shown\)/u);

@@ -1,0 +1,267 @@
+/**
+ * A review for a GitHub team, on a real application: the core takes the answer only of a person the channel verified, and the
+ * channel asks GitHub at the time of the answer. Whatever goes wrong there makes no member.
+ */
+import { Channel, Injectable, PauseStatus, type PauseAssignee } from "@agboss/core";
+import { findChannelPauses } from "@agboss/core/channel-transport";
+import { testWith, type TestApp } from "@agboss/core/testing";
+import { days, seconds } from "@agboss/core/units";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import {
+  GitHubChannel,
+  GitHubReadPort,
+  GitHubWebhook,
+  GitHubWritePort,
+  type CommentListing,
+  type GitHubClient,
+  type GitHubIssueRef,
+  type ListCommentsRequest,
+  type TeamMemberRequest,
+} from "../src/index.js";
+import type { LookupOptions } from "../src/pause-lookup.js";
+import { clientOver } from "./support/client.js";
+import { FakeGitHub } from "./support/fake-github.js";
+import { ReviewTask, askReview, groupApplication } from "./support/group-application.js";
+import { THREAD } from "./support/target.js";
+import { commentPayload, SECRET, signed } from "./support/webhook.js";
+
+const CHANNEL = "review-github";
+const FINANCE = "acme/finance";
+const REFUSED = "You may not answer this request.";
+const UNCHECKED =
+  "I could not check whether you may answer this request, so nothing was recorded. Please comment again.";
+
+let fake: FakeGitHub;
+let client: GitHubClient;
+
+@Injectable({ effect: "writes-external" })
+class Writer extends GitHubWritePort {
+  createComment(issue: GitHubIssueRef, body: string): Promise<{ readonly id: number }> {
+    return client.createComment(issue, body);
+  }
+  updateComment(issue: GitHubIssueRef, commentId: number, body: string): Promise<void> {
+    return client.updateComment(issue, commentId, body);
+  }
+}
+
+@Injectable({ effect: "reads" })
+class Reader extends GitHubReadPort {
+  listComments(request: ListCommentsRequest): Promise<CommentListing> {
+    return client.listComments(request);
+  }
+  isTeamMember(request: TeamMemberRequest): Promise<boolean> {
+    return client.isTeamMember(request);
+  }
+}
+
+const settings = {
+  name: CHANNEL,
+  description: "Asks for a review on an issue",
+  target: ReviewTask,
+  ttl: days(1),
+  deps: [GitHubWritePort, GitHubReadPort],
+};
+
+@Channel(settings)
+class ReviewGitHub extends GitHubChannel<ReviewTask> {
+  protected override issueOf(): GitHubIssueRef {
+    return THREAD;
+  }
+}
+
+/** The same channel with no webhook: it reads the thread. */
+@Channel({ ...settings, pollInterval: seconds(30) })
+class PolledGitHub extends ReviewGitHub {}
+
+const test = testWith(groupApplication(ReviewGitHub, [Writer, Reader]));
+const pollTest = testWith(groupApplication(PolledGitHub, [Writer, Reader]));
+
+beforeEach(async () => {
+  fake = await new FakeGitHub().start();
+  client = await clientOver(fake);
+});
+afterEach(async () => {
+  await fake.stop();
+});
+
+const comments = () => fake.comments(THREAD.owner, THREAD.repo, THREAD.number);
+
+async function asked(
+  app: TestApp,
+  assignees: readonly PauseAssignee[] | undefined,
+  scope: Pick<LookupOptions, "allTenants" | "resolveTenantId"> = { allTenants: true },
+) {
+  expect(await askReview(app, assignees)).toBe("paused");
+  const errors: unknown[] = [];
+  const webhook = new GitHubWebhook(app, {
+    secrets: [SECRET],
+    writer: client,
+    reader: client,
+    channel: CHANNEL,
+    onError: (error) => errors.push(error),
+    ...scope,
+  });
+  const query = { channel: CHANNEL, allTenants: true } as const;
+  const { pauseId = "" } = (await findChannelPauses(app, query)).items[0] ?? {};
+  return {
+    pauseId,
+    errors,
+    card: () => comments()[0]?.body ?? "",
+    say: async (login = "ann", body = "/approve") => {
+      const { id } = fake.add(THREAD, { login, body });
+      return webhook.handle(signed(commentPayload({ login, body, commentId: id })));
+    },
+    isOpen: async () => {
+      const { items } = await findChannelPauses(app, { ...query, pauseId });
+      return items[0]?.status === PauseStatus.Pending;
+    },
+    told: async () => {
+      await webhook.settled();
+      return comments().flatMap(({ body }) =>
+        body.startsWith("<!-- agboss-note -->") ? [body.split("\n")[1]] : [],
+      );
+    },
+  };
+}
+const teamCalls = () => fake.count("GET", "/orgs/");
+
+describe("a review for a team is answered by its members, as GitHub lists them now", () => {
+  test("a member answers; the card mentions the team", async ({ app }) => {
+    fake.teams.set(FINANCE, { ann: "active" });
+    const ask = await asked(app, [{ group: FINANCE }]);
+    expect(ask.card()).toContain(`cc @${FINANCE}`);
+    expect(await ask.say()).toStrictEqual({ status: 200, result: "recorded" });
+    expect(await ask.isOpen()).toBe(false);
+    expect(await ask.told()).toStrictEqual([]);
+  });
+
+  test("a member of the second team answers", async ({ app }) => {
+    fake.teams.set("acme/risk", { ann: "active" });
+    const ask = await asked(app, [{ group: FINANCE }, { group: "acme/risk" }]);
+    expect((await ask.say()).result).toBe("recorded");
+  });
+
+  test("nobody else does, and is told so", async ({ app }) => {
+    fake.teams.set(FINANCE, { bob: "active" });
+    const ask = await asked(app, [{ group: FINANCE }]);
+    expect(await ask.say()).toMatchObject({ status: 200, result: "refused" });
+    expect(await ask.isOpen()).toBe(true);
+    expect(await ask.told()).toStrictEqual([`@ann ${REFUSED}`]);
+  });
+
+  test("one who is invited is no member yet", async ({ app }) => {
+    fake.teams.set(FINANCE, { ann: "pending" });
+    const ask = await asked(app, [{ group: FINANCE }]);
+    expect((await ask.say()).result).toBe("refused");
+    expect(await ask.isOpen()).toBe(true);
+  });
+
+  test("membership is asked anew for every answer: one who left the team does not answer", async ({
+    app,
+  }) => {
+    fake.teams.set(FINANCE, { ann: "active" });
+    const ask = await asked(app, [{ group: FINANCE }]);
+    expect((await ask.say("ann", '{"approved": "maybe"}')).result).not.toBe("recorded");
+    fake.teams.set(FINANCE, {});
+    expect((await ask.say()).result).toBe("refused");
+    expect(await ask.isOpen()).toBe(true);
+    expect(teamCalls()).toBe(2);
+  });
+
+  test("a plain text is a person: a team's name as one lets no member in", async ({ app }) => {
+    fake.teams.set(FINANCE, { ann: "active" });
+    const ask = await asked(app, [FINANCE]);
+    expect((await ask.say()).result).toBe("refused");
+    expect(teamCalls()).toBe(0);
+  });
+
+  test("a group that names no team has no member, and GitHub is not asked", async ({ app }) => {
+    const ask = await asked(app, [{ group: "acme/../users" }]);
+    expect(ask.card()).not.toContain("cc @");
+    expect((await ask.say()).result).toBe("refused");
+    expect(teamCalls()).toBe(0);
+  });
+
+  test("an organisation fails at the ask: the channel verifies none", async ({ app }) => {
+    const review = askReview(app, [{ id: "ann", orgId: "acme" }]);
+    expect(await review.catch(() => "failed")).not.toBe("paused");
+    expect(comments()).toStrictEqual([]);
+  });
+});
+
+describe("a team GitHub says nothing of has no member", () => {
+  for (const status of [401, 403, 500, 503])
+    test(`GitHub answers ${String(status)}: nothing is recorded, the person is told to comment again, and then answers`, async ({
+      app,
+    }) => {
+      fake.teams.set(FINANCE, { ann: "active" });
+      const ask = await asked(app, [{ group: FINANCE }]);
+      fake.teamStatus = status;
+      expect(await ask.say()).toMatchObject({ status: 200, result: "unchecked" });
+      expect(await ask.isOpen()).toBe(true);
+      expect(await ask.told()).toStrictEqual([`@ann ${UNCHECKED}`]);
+      expect(ask.errors).toHaveLength(1);
+      fake.teamStatus = undefined;
+      expect((await ask.say()).result).toBe("recorded");
+    });
+
+  test("a person named beside the team answers all the same", async ({ app }) => {
+    const ask = await asked(app, ["ann", { group: FINANCE }]);
+    fake.teamStatus = 403;
+    expect((await ask.say()).result).toBe("recorded");
+  });
+});
+
+describe("a team by poll", () => {
+  const poll = async (
+    assignees: readonly PauseAssignee[],
+    app: TestApp,
+    pass: () => Promise<void>,
+  ) => {
+    const ask = await asked(app, assignees);
+    fake.add(THREAD, { login: "ann", body: "/approve" });
+    await pass();
+    return ask;
+  };
+
+  pollTest("a member's comment is taken", async ({ app, clock }) => {
+    fake.teams.set(FINANCE, { ann: "active" });
+    const ask = await poll([{ group: FINANCE }], app, () => clock.advance(seconds(31)));
+    await expect.poll(() => ask.isOpen()).toBe(false);
+  });
+
+  pollTest(
+    "another person's is not, whatever team somebody writes into the card",
+    async ({ app, clock }) => {
+      fake.teams.set("evil/team", { ann: "active" });
+      const ask = await poll([{ group: FINANCE }], app, async () => {
+        const [card] = comments();
+        if (card !== undefined) card.body = card.body.replace(FINANCE, "evil/team");
+        await clock.advance(seconds(31));
+      });
+      await expect.poll(teamCalls).toBe(1);
+      expect(await ask.isOpen()).toBe(true);
+    },
+  );
+});
+
+describe("the tenants a webhook serves", () => {
+  test("with neither a tenant nor allTenants the lookup is refused, nothing is recorded", async ({
+    app,
+  }) => {
+    const ask = await asked(app, undefined, {});
+    expect((await ask.say()).status).toBe(500);
+    expect(await ask.isOpen()).toBe(true);
+  });
+
+  test("resolveTenantId goes before allTenants: its own pauses are answered", async ({ app }) => {
+    const ask = await asked(app, undefined, { resolveTenantId: () => "acme", allTenants: true });
+    expect((await ask.say()).result).toBe("recorded");
+  });
+
+  test("and never another tenant's", async ({ app }) => {
+    const ask = await asked(app, undefined, { resolveTenantId: () => "beta", allTenants: true });
+    expect((await ask.say("ann", `/approve ${ask.pauseId}`)).result).toBe("no-pause");
+    expect(await ask.isOpen()).toBe(true);
+  });
+});

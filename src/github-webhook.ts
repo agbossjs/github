@@ -1,5 +1,6 @@
 import { Clock, RateLimitRepository, type W3CTraceContext } from "@agboss/core";
 import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
+import { AnswerRecorder } from "./answer-recorder.js";
 import { CommentAnswerer, type AnswererOptions } from "./comment-answerer.js";
 import { CommentBinding } from "./comment-binding.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
@@ -8,6 +9,7 @@ import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
 import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
+import type { GitHubReadPort } from "./github-read-port.js";
 import type { GitHubWritePort } from "./github-write-port.js";
 import type { GitHubWebhookApp } from "./webhook-app.js";
 import { parseIssueCommentEvent } from "./webhook-payload.js";
@@ -29,6 +31,8 @@ export interface GitHubWebhookSettings extends AnswererOptions {
   readonly secrets: readonly string[];
   /** Comments on the thread when an answer is not taken, so that the person knows why: the application's `GitHubClient`. */
   readonly writer: Pick<GitHubWritePort, "createComment">;
+  /** Reads the thread, and asks whether a person is of a team a pause is for: the application's `GitHubClient`. */
+  readonly reader: Pick<GitHubReadPort, "listComments" | "isTeamMember">;
   readonly rules?: Partial<GitHubAnswerRules>;
   readonly clock?: Clock;
   /**
@@ -36,7 +40,7 @@ export interface GitHubWebhookSettings extends AnswererOptions {
    * The inbound metric (#1612) is told of it too.
    */
   readonly channel: string;
-  /** Told of an error that was the webhook's own (a 500, or a comment to a person that could not be posted): never carries a body or a header. */
+  /** Told of an error that was the webhook's own (a 500, a team that could not be asked, a comment to a person that could not be posted): never carries a body or a header. */
   readonly onError?: (error: unknown) => void;
 }
 
@@ -82,7 +86,10 @@ export class GitHubWebhook {
     this.#teller = new PersonTeller(settings.writer, (error) => settings.onError?.(error));
     const rules = answerRulesOf(settings.rules);
     const binding = new CommentBinding(app.resolve(RateLimitRepository));
-    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller, binding);
+    const { reader } = settings;
+    const onError = (error: unknown): void => settings.onError?.(error);
+    const recorder = new AnswerRecorder(app, { reader, clock, onError });
+    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller, binding, recorder);
   }
 
   /** Handles one delivery and tells the inbound metric of it once (#1612), whatever came of it. */

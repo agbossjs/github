@@ -26,6 +26,8 @@ export interface FakePause {
   readonly askedAt?: Date;
   /** Its card is not on the thread any more. */
   readonly isCardDeleted?: boolean;
+  /** The teams it is for. */
+  readonly assigneeGroups?: readonly string[];
   /** What somebody edited its card to. */
   readonly cardBody?: string;
 }

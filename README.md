@@ -100,7 +100,16 @@ export class Settings implements GitHubSettings {
 
 ## How do answers come back?
 
-A pause is answered through one of two modes, and both read a comment with the same rules, so they cannot disagree about the same comment. Either way the channel only says who the person is (`{ id: login }`, taken from GitHub's own fields); whether that person may answer is the core's: when the pause names assignees, only one of them (assign logins as GitHub spells them, not a team), unless the target's `permitAnswer` decides otherwise. The package never decides that for the application.
+A pause is answered through one of two modes, and both read a comment with the same rules, so they cannot disagree about the same comment. Either way the channel only says who the person is (`{ id: login }`, taken from GitHub's own fields); whether that person may answer is the core's: when the pause names assignees, only one of them (logins as GitHub spells them) or a member of an assigned team, unless the target's `permitAnswer` decides otherwise. The package never decides that for the application.
+
+### How do I assign a team?
+
+Assign `{ group: "acme/finance" }`, the organisation and the team's slug. The card mentions the team, and at the time of each answer GitHub is asked whether the person is an active member (`GET /orgs/{org}/teams/{slug}/memberships/{login}`). Nothing is remembered between answers, so one who has left the team does not answer. A plain text is always a person: `"acme/finance"` without `{ group }` lets nobody answer.
+
+- **Permission:** the GitHub App needs the organisation permission "Members: read", a classic token `read:org`.
+- **Fails closed:** a lookup that fails, is not permitted or takes over three seconds makes no member. By webhook the person is told that it could not be checked and asked to comment again, and `onError` is told. By polling the comment is offered again at a later poll.
+- **By polling:** a poll is not told whom the pause is for, so the teams are read from the card. That only says which teams to ask GitHub about: the core compares the confirmed ones with the pause's own, so an edited card can lose an answer and never lets anybody in.
+- **An organisation:** the channel verifies none, so an assignee with an `orgId` fails at the ask.
 
 ### How does the signed webhook work?
 
@@ -120,26 +129,27 @@ const listener = githubWebhookListener(app, {
   channel: "refund-github-channel", // the @Channel name, required: only pauses asked through it are answered
   botLogin: "my-app[bot]", // the login the channel comments as; with it, a comment that mentions the bot is answered
   base: "/hooks/github", // the one path it serves; default: any
+  // allTenants: true, // with a tenantContext: this, or resolveTenantId; with neither no answer is recorded
 });
 createServer(listener.handle).listen(8080);
 // on shutdown: await listener.settled() before closing the application
 ```
 
-| Answer to GitHub | Meaning                                                                                                                                                                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200`            | `recorded` (the answer is durable), `pong` (a `ping` event), `replayed` (a repeated delivery id), or an answer that is not taken: `already-answered`, `closed`, `refused`, `uninterpretable`, `not-taken`, `on-hold`, `limit-reached` |
-| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no pause for it, or no telling which (`unclear`)       |
-| `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                                                                                                  |
-| `401`            | the signature is missing or wrong                                                                                                                                                                                                     |
-| `404`            | another path than `base`                                                                                                                                                                                                              |
-| `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                                                                                                            |
-| `500`            | the answer could not be recorded; `onError` is told, and the delivery id is given back so that a redelivery can run                                                                                                                   |
+| Answer to GitHub | Meaning                                                                                                                                                                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`            | `recorded` (the answer is durable), `pong` (a `ping` event), `replayed` (a repeated delivery id), or an answer that is not taken: `already-answered`, `closed`, `refused`, `unchecked`, `uninterpretable`, `not-taken`, `on-hold`, `limit-reached` |
+| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no pause for it, or no telling which (`unclear`)                    |
+| `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                                                                                                               |
+| `401`            | the signature is missing or wrong                                                                                                                                                                                                                  |
+| `404`            | another path than `base`                                                                                                                                                                                                                           |
+| `405`, `413`     | not a `POST`; a body over `maxBodySize` (1 MiB by default)                                                                                                                                                                                         |
+| `500`            | the answer could not be recorded; `onError` is told, and the delivery id is given back so that a redelivery can run                                                                                                                                |
 
 An answer is recorded with `app.enqueueResume`, and GitHub is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so an `Ingress` instance can take answers. The listener throws at its start on an instance whose recorded answers nobody would continue (the core's `assertTakesChannelAnswers`); there is no fallback to `app.resume`. Give it the application that `createApp` returned, not an object that wraps it: a comment's pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance (`app.listPauses` masks that reference by the application's PII policies, and a comment's id reads like a phone number). Keep at least one instance that runs work, or recorded answers wait for it.
 
 A person whose answer is not taken is told why in a comment on the thread, when the comment was clearly meant for the bot: a command, or free text that quotes the card, names the request id or mentions the bot (`botLogin`). The reason is one of these: the request is already answered or closed, it is on hold, they may not answer it, the text cannot be read (with what the pause waits for, when the core knows it), or the pause does not take that answer. It is said once for a person and a request (in memory, per process), so that a robot with a person's account and the bot do not answer each other for ever. Any other free text is still read as an answer, and passed over without a public comment when it is not taken, so people can talk on the thread. Quoting only a part of the input is not known for a quote of the card: quote its heading, its `Request id` line or the whole card.
 
-GitHub does not send a failed delivery again by itself, so an answer that could not be recorded (a `500`) is never lost in silence: whoever wrote it is asked to comment again, plain talk included, once for each request until an answer is recorded again (each instance counts for itself). When the store cannot even be asked whether the thread has a request, only a comment clearly meant for the bot is told. Set `rules: { acceptReplies: false }` to take commands only. The channel's own comments never answer.
+GitHub does not send a failed delivery again by itself, so an answer that could not be recorded (a `500`) is never lost in silence: whoever wrote it is asked to comment again, plain talk included, once for each request until an answer is recorded again (each instance counts for itself). The same holds during a rolling deployment, when the build that got the comment does not know the pause's channel and another one does: it is a `500` too, and the person is asked to comment again in a few minutes. When the store cannot even be asked whether the thread has a request, only a comment clearly meant for the bot is told. Set `rules: { acceptReplies: false }` to take commands only. The channel's own comments never answer.
 
 A delivery id is claimed on arrival and remembered for 24 hours, up to 10,000 ids, as [`github-webhook.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/github-webhook.ts) defines (`LEDGER_AGE_MS`, `LEDGER_SIZE`).
 
@@ -172,7 +182,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
 - **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
 - **What it shows is as public as the thread:** the card shows the pause's input as the core masked it, so on a public repository everybody can read whatever is not masked.
-- **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most. Assign people, not a team: a mention tells a team, and only an assignee may answer.
+- **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most. A reassigned pause mentions its new people and teams.
 - **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, and says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields), with no `/approve` or `/reject`. The core reads such a comment without a model.
 
 ## What are the limits of @agboss/github?

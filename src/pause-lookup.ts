@@ -16,6 +16,8 @@ export interface FoundPause {
   readonly pauseId: string;
   readonly tenantId: string;
   readonly isOpen: boolean;
+  /** The teams it is for; absent: none. */
+  readonly assigneeGroups?: readonly string[];
 }
 
 /** The pause is there and its card's reference is not stored yet: a moment later the same comment can be bound to it. */
@@ -31,8 +33,13 @@ export interface LookupOptions {
   readonly reader: Pick<GitHubReadPort, "listComments">;
   /** The name of the `@Channel` whose pauses may be answered: a comment answers no pause asked through another one. */
   readonly channel: string;
-  /** The tenant a repository's pauses belong to, when the application knows it up front; absent: every tenant is searched. */
+  /** The tenant a repository's pauses belong to, when the application knows it up front; it goes before `allTenants`. */
   readonly resolveTenantId?: (issue: GitHubIssueRef) => string | undefined;
+  /**
+   * The webhook serves every tenant of an application with a `tenantContext`: the pause found says whose it is. Required there
+   * for a repository `resolveTenantId` names no tenant of; without it the core refuses the lookup and no answer is taken.
+   */
+  readonly allTenants?: true;
 }
 
 const PAGE_LIMIT = 100;
@@ -41,9 +48,10 @@ const MAX_PAGES = 20;
 function scopeOf(
   options: LookupOptions,
   issue: GitHubIssueRef,
-): Pick<ChannelPauseQuery, "tenantId"> {
+): Pick<ChannelPauseQuery, "tenantId" | "allTenants"> {
   const tenantId = options.resolveTenantId?.(issue);
-  return tenantId === undefined ? {} : { tenantId };
+  if (tenantId !== undefined) return { tenantId };
+  return options.allTenants === true ? { allTenants: true } : {};
 }
 
 /** The pause of this id, open or closed, when it was asked through the webhook's channel. */
@@ -86,10 +94,11 @@ export async function pauseById(
 const isOfChannel = (pause: ChannelPause, { channel }: LookupOptions): boolean =>
   pause.channel === channel;
 
-const foundPause = ({ pauseId, tenantId, status }: ChannelPause): FoundPause => ({
+const foundPause = ({ pauseId, tenantId, status, assigneeGroups }: ChannelPause): FoundPause => ({
   pauseId,
   tenantId,
   isOpen: status === PauseStatus.Pending,
+  ...(assigneeGroups === undefined ? {} : { assigneeGroups }),
 });
 
 /** The card id a pause recorded, when its card is on the comment's thread (GitHub's names are case-insensitive, so is this) and above it. */

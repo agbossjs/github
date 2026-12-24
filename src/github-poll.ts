@@ -1,8 +1,9 @@
 import { ChannelOutcome, type ChannelPollOutcome, type PauseOutputOf } from "@agboss/core";
-import { actorOf } from "./actor.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { parseExternalRef } from "./external-ref.js";
 import type { GitHubReadPort } from "./github-read-port.js";
+import { membershipOf } from "./membership.js";
+import { teamsNamedIn } from "./mentions.js";
 import { offeredOf, candidatesOf } from "./poll-candidates.js";
 
 /** What `poll` is asked, as far as the poller reads it. */
@@ -38,7 +39,11 @@ export async function pollThread<TTarget>(
     ask.attempt,
   );
   if (offered === undefined) return waiting;
-  const actor = actorOf(offered.comment.login);
+  // a poll is not told whom the pause is for: the card says which teams to ask GitHub about
+  const card = comments.find((comment) => comment.id === ref.commentId);
+  const lookup = { reader, signal: ask.signal };
+  const teams = teamsNamedIn(card?.body ?? "");
+  const { actor } = await membershipOf(lookup, offered.comment.login, teams);
   const { answer } = offered;
   return answer.kind === "decision"
     ? ChannelOutcome.decided(answer.decision as PauseOutputOf<TTarget>, { actor })

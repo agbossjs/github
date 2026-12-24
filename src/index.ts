@@ -4,6 +4,7 @@ export {
   GitHubReadPort,
   type CommentListing,
   type ListCommentsRequest,
+  type TeamMemberRequest,
 } from "./github-read-port.js";
 export { GitHubWritePort } from "./github-write-port.js";
 export {

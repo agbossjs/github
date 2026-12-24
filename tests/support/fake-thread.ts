@@ -1,4 +1,9 @@
-import type { CommentListing, GitHubComment, ListCommentsRequest } from "../../src/index.js";
+import type {
+  CommentListing,
+  GitHubComment,
+  ListCommentsRequest,
+  TeamMemberRequest,
+} from "../../src/index.js";
 import { parseExternalRef } from "../../src/external-ref.js";
 import { issueKeyOf } from "../../src/issue-ref.js";
 import { openingOf } from "../../src/marker.js";
@@ -27,7 +32,17 @@ export class FakeThread {
   /** What the next listings throw, in order. */
   readonly failures: Error[] = [];
 
+  /** What was asked about teams. */
+  readonly teamRequests: TeamMemberRequest[] = [];
+  /** What GitHub says of a person and a team; default: not of it. */
+  onTeam: (request: TeamMemberRequest) => Promise<boolean> = () => Promise.resolve(false);
+
   constructor(private readonly app: FakeApp) {}
+
+  isTeamMember(request: TeamMemberRequest): Promise<boolean> {
+    this.teamRequests.push(request);
+    return this.onTeam(request);
+  }
 
   listComments(request: ListCommentsRequest): Promise<CommentListing> {
     this.requests.push(request);

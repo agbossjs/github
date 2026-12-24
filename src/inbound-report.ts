@@ -15,7 +15,7 @@ interface Answered {
 /** The words of a delivery that repeats what is done: its id was seen before, or its pause is already answered. */
 const DUPLICATE = new Set(["replayed", "already-answered"]);
 /** The words of a delivery whose signature, sender or person is refused. */
-const UNAUTHORIZED = new Set(["unsigned", "sender-mismatch", "refused"]);
+const UNAUTHORIZED = new Set(["unsigned", "sender-mismatch", "refused", "unchecked"]);
 
 /**
  * What became of a delivery, in the core's words for the inbound metric (#1612): the signature or the sender refused

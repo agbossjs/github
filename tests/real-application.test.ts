@@ -37,6 +37,9 @@ class Writer extends GitHubWritePort {
 
 @Injectable({ effect: "reads" })
 class Reader extends GitHubReadPort {
+  isTeamMember(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
   listComments(): Promise<CommentListing> {
     return Promise.resolve({
       comments: posted.slice(0, 1).map((body) => ({
