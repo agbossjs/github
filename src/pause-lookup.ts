@@ -31,7 +31,10 @@ export interface FoundPause {
 
 /** The pause is there and its card's reference is not stored yet: a moment later the same comment can be bound to it. */
 export class CardNotStoredError extends Error {
-  override readonly name = "CardNotStoredError";
+  constructor() {
+    super("the request's card is not stored yet");
+    this.name = "CardNotStoredError";
+  }
 }
 
 export interface LookupOptions {

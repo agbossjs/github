@@ -6,6 +6,7 @@ import {
   candidatesOf,
   hasCommandBelowClosed,
   offeredOf,
+  readingOf,
 } from "../src/poll-candidates.js";
 import { isBelowAnother } from "../src/other-cards.js";
 import { OTHER, PAUSE } from "./support/asks.js";
@@ -262,6 +263,96 @@ describe("the candidates the core refused (#1569)", () => {
       ];
       expect(idsOf(list, ["12"])).toStrictEqual([13]);
     });
+
+    it.each([
+      [
+        "one author: usable -> unusable -> refused usable",
+        [
+          ["alice", "words A", false],
+          ["alice", "no wait\n\n> quoted", false],
+          ["alice", "words C", true],
+        ],
+        [],
+        true,
+      ],
+      [
+        "one author: usable -> refused -> unusable",
+        [
+          ["alice", "words A", false],
+          ["alice", "words B", true],
+          ["alice", "no wait\n\n> quoted", false],
+        ],
+        [],
+        true,
+      ],
+      [
+        "one author: unusable -> usable -> refused",
+        [
+          ["alice", "no wait\n\n> quoted", false],
+          ["alice", "words B", false],
+          ["alice", "words C", true],
+        ],
+        [],
+        false,
+      ],
+      [
+        "one author: usable -> unusable -> usable (standing)",
+        [
+          ["alice", "words A", false],
+          ["alice", "no wait\n\n> quoted", false],
+          ["alice", "words C", false],
+        ],
+        [13],
+        false,
+      ],
+      [
+        "two authors: alice usable -> unusable -> refused, bob usable",
+        [
+          ["alice", "words A", false],
+          ["bob", "/approve", false],
+          ["alice", "no wait\n\n> quoted", false],
+          ["alice", "words C", true],
+        ],
+        [12],
+        true,
+      ],
+      [
+        "two authors: alice usable -> refused, bob unusable -> usable",
+        [
+          ["alice", "words A", false],
+          ["bob", "no wait\n\n> quoted", false],
+          ["alice", "words B", true],
+          ["bob", "/approve", false],
+        ],
+        [14],
+        false,
+      ],
+      [
+        "two authors: alice usable -> unusable, bob usable -> refused",
+        [
+          ["alice", "words A", false],
+          ["bob", "words B", false],
+          ["alice", "no wait\n\n> quoted", false],
+          ["bob", "words C", true],
+        ],
+        [],
+        true,
+      ],
+    ] as const)(
+      "mixed usable/unusable/refused: %s",
+      (_name, entries, expectedIds, expectedTakenBack) => {
+        const list = [
+          card(10, PAUSE),
+          ...entries.map(([login, body], index) => comment(11 + index, login, body)),
+        ];
+        const refused = new Set(
+          entries.flatMap(([, , isRefused], index) => (isRefused ? [String(11 + index)] : [])),
+        );
+        const reading = readingOf(list, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES, refused);
+        expect(ids(reading.candidates)).toStrictEqual(expectedIds);
+        expect(reading.isAnswerTakenBack).toBe(expectedTakenBack);
+      },
+    );
   });
 });
 
@@ -298,6 +389,7 @@ describe("hasCommandBelowClosed", () => {
     expect(check([closedCard(10, PAUSE), comment(11, "bob", "/approve")])).toBe(false);
     expect(check([closedCard(10, OTHER), comment(11, "bob", "/approve")])).toBe(false);
     expect(check([closedCard(8), comment(9, "bob", "/approve"), card(10, PAUSE)])).toBe(false);
+    expect(check([closedCard(12), comment(13, "bob", "/approve")])).toBe(false);
     expect(check([card(10, PAUSE), closedCard(12, PAUSE), comment(13, "bob", "/approve")])).toBe(
       false,
     );

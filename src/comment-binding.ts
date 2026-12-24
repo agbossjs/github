@@ -29,6 +29,6 @@ export class CommentBinding {
     const all = await this.limits.addToWindow(comment, 0, REMEMBERED_FOR);
     // a delivery counts under its own key first and reads it last: two for one pause never take each other for another's
     const mine = await this.limits.addToWindow(own, 0, REMEMBERED_FOR);
-    return Number(all) <= Number(mine);
+    return all !== undefined && mine !== undefined && all <= mine;
   }
 }

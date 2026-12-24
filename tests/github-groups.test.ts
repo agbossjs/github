@@ -286,8 +286,12 @@ describe("a team by poll", () => {
     const entries: LogEntry[] = [];
     const logger = { write: (entry: LogEntry) => entries.push(entry) };
     const channel = new ReviewGitHub(client, client, logger, new VirtualClock());
+    const polled = [];
     for (const attempt of [1, 2])
-      await channel.poll(pollAsk({ pauseId: ask.pauseId, externalRef, attempt }) as never);
+      polled.push(
+        await channel.poll(pollAsk({ pauseId: ask.pauseId, externalRef, attempt }) as never),
+      );
+    expect(polled[0]).toMatchObject({ actor: { id: "ann" } });
     expect(entries).toMatchObject([{ level: LogLevel.Warn, code: "github.team-unchecked" }]);
     expect(entries[0]?.message).toContain("does not exist, or the token cannot see it");
     expect(entries[0]?.message).not.toMatch(/finance|\bann\b/u);

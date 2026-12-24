@@ -45,9 +45,9 @@ export function readingOf(
   const own = comments.find((comment) => comment.id === card.id);
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return NOTHING;
   const found: PollCandidate[] = [];
-  const answered = new Set<string>();
-  const takenBack = new Set<string>();
   let positional: string | undefined = card.pauseId;
+  const refusedBefore = new Map<string, number>();
+  const unusable = new Map<string, number>();
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
@@ -56,49 +56,47 @@ export function readingOf(
     }
     if (refused.has(candidateIdOf(comment))) {
       // refused, it still is what this person said last: what they said before is superseded
-      dropAuthor(found, comment.login);
+      refusedBefore.set(comment.login, comment.id);
       continue;
     }
     const read = readFor(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (read === undefined) continue;
-    recordRead(found, answered, takenBack, comment, read);
+    const answer = usableOf(comment, read);
+    if (answer !== undefined)
+      found.push({ comment, answer, isNamed: read !== UNREAD && read.pauseId !== undefined });
+    // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
+    else unusable.set(comment.login, comment.id);
   }
-  return {
-    candidates: inOfferOrder(found),
-    standing: found,
-    isAnswerTakenBack: takenBack.size > 0,
-    cardBody: own.body,
-  };
+  return { ...standingOf(found, refusedBefore, unusable), cardBody: own.body };
 }
 
-function recordRead(
-  found: PollCandidate[],
-  answered: Set<string>,
-  takenBack: Set<string>,
+/** The answer a comment is; `undefined`: it cannot be taken. */
+function usableOf(
   comment: GitHubComment,
   read: ReadComment | typeof UNREAD,
-): void {
-  const picked = read === UNREAD ? undefined : pickedOf(comment, read);
-  if (picked !== undefined) {
-    found.push(picked);
-    answered.add(comment.login);
-    takenBack.delete(comment.login);
-    return;
-  }
-  // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
-  dropAuthor(found, comment.login);
-  if (answered.has(comment.login)) takenBack.add(comment.login);
+): GitHubAnswer | undefined {
+  if (read === UNREAD || isEdited(comment)) return undefined;
+  return isUsable(read.answer) ? read.answer : undefined;
 }
 
-function dropAuthor(found: PollCandidate[], login: string): void {
-  for (let i = found.length - 1; i >= 0; i -= 1)
-    if (found[i]?.comment.login === login) found.splice(i, 1);
+/** What still stands of `found`: `refused` and `unusable` have the last such comment of each author, which supersedes what is before it. */
+function standingOf(
+  found: readonly PollCandidate[],
+  refused: ReadonlyMap<string, number>,
+  unusable: ReadonlyMap<string, number>,
+): Omit<PollReading, "cardBody"> {
+  const isAfter = (before: ReadonlyMap<string, number>, { comment }: PollCandidate) =>
+    comment.id > (before.get(comment.login) ?? 0);
+  const standing = found.filter((one) => isAfter(refused, one) && isAfter(unusable, one));
+  const answering = new Set(standing.map((one) => one.comment.login));
+  return {
+    candidates: inOfferOrder(standing),
+    standing,
+    isAnswerTakenBack: found.some(
+      (one) => !isAfter(unusable, one) && !answering.has(one.comment.login),
+    ),
+  };
 }
-
-const pickedOf = (comment: GitHubComment, read: ReadComment): PollCandidate | undefined =>
-  isEdited(comment) || !isUsable(read.answer)
-    ? undefined
-    : { comment, answer: read.answer, isNamed: read.pauseId !== undefined };
 
 /** `reading` without the comments that name no request: another request may be meant by them. */
 export const namedOnly = (reading: PollReading): PollReading => ({
@@ -114,6 +112,7 @@ const NOTHING: PollReading = {
   candidates: [],
   standing: [],
   isAnswerTakenBack: false,
+  // Stryker disable next-line StringLiteral: NOTHING has empty candidates, so pollThread returns before reading cardBody
   cardBody: "",
 };
 
@@ -143,6 +142,7 @@ export function hasCommandBelowClosed(
   rules: GitHubAnswerRules,
 ): boolean {
   const botLogin = comments.find((one) => one.id === card.id)?.login;
+  if (botLogin === undefined) return false;
   const newer = comments.filter((one) => one.id > card.id).sort((a, b) => a.id - b.id);
   let isBelowClosed = false;
   for (const comment of newer) {
@@ -156,7 +156,7 @@ export function hasCommandBelowClosed(
 function isBareCommand(
   comment: GitHubComment,
   rules: GitHubAnswerRules,
-  botLogin: string | undefined,
+  botLogin: string,
 ): boolean {
   const read = isHeard(comment, rules) ? readComment(comment, rules, botLogin) : undefined;
   if (read === undefined || read.pauseId !== undefined) return false;

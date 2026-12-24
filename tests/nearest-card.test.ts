@@ -402,9 +402,11 @@ describe("a request whose card's reference is not stored yet", () => {
       expect((await webhook.handle(delivery)).result).toBe("recorded");
       app.pauses[0] = before;
     }
-    expect(errors.map((e) => (e instanceof Error ? e.name : undefined))).toStrictEqual([
-      "CardNotStoredError",
-      "CardNotStoredError",
+    expect(
+      errors.map((e) => (e instanceof Error ? { name: e.name, message: e.message } : undefined)),
+    ).toStrictEqual([
+      { name: "CardNotStoredError", message: "the request's card is not stored yet" },
+      { name: "CardNotStoredError", message: "the request's card is not stored yet" },
     ]);
   });
 
