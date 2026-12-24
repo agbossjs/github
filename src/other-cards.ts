@@ -9,7 +9,7 @@ import { pauseIdOfCard } from "./marker.js";
  */
 export function isBelowAnother(comments: readonly GitHubComment[], cardId: number): boolean {
   const own = comments.find((one) => one.id === cardId);
-  if (own === undefined) return false;
+  if (own === undefined) return true; // deleted since: what stood above it is not known
   const pauseId = pauseIdOfCard(own.body);
   return comments.some(
     (one) => one.login === own.login && one.id < own.id && isCardOfAnother(one, pauseId),

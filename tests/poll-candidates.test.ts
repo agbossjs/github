@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import type { GitHubComment } from "../src/github-comment.js";
 import { candidateIdOf, candidatesOf, offeredOf } from "../src/poll-candidates.js";
+import { isBelowAnother } from "../src/other-cards.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 
 const at = "2026-01-05T09:00:00Z";
@@ -110,6 +111,12 @@ describe("the comments a poll may offer", () => {
       const elsewhere = { ...comment(13, "alice", ""), updatedAt };
       const list = [comment(11, "alice", "/approve"), card(12, OTHER), elsewhere];
       expect(found(list)).toStrictEqual([11]);
+    });
+
+    it("a card that is not on the thread any more is not known to be the first", () => {
+      const list = [card(10, PAUSE), comment(11, "alice", "/approve")];
+      expect(isBelowAnother(list, 10)).toBe(false);
+      expect(isBelowAnother(list.slice(1), 10)).toBe(true);
     });
 
     it("words of a program with the person's token take nothing back", () => {
