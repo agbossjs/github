@@ -36,6 +36,7 @@ export const BOT_LOGIN = "agboss-bot";
 const COMMENTS = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/u;
 const COMMENT = /^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/(\d+)$/u;
 const MEMBERSHIP = /^\/orgs\/([^/]+)\/teams\/([^/]+)\/memberships\/([^/]+)$/u;
+const TEAM = /^\/orgs\/([^/]+)\/teams\/([^/]+)$/u;
 const TOKEN = /^\/app\/installations\/([^/]+)\/access_tokens$/u;
 
 /**
@@ -173,9 +174,15 @@ export class FakeGitHub {
     if (list !== null) return this.#comments(list, seen.method, url, raw, req);
     const one = COMMENT.exec(url.pathname);
     if (one !== null && seen.method === "PATCH") return this.#update(one, raw);
-    const member = MEMBERSHIP.exec(url.pathname);
-    if (member !== null && seen.method === "GET") return this.#membership(member);
-    return { status: 404, body: {} };
+    return seen.method === "GET" ? this.#team(url.pathname) : { status: 404, body: {} };
+  }
+
+  #team(path: string): { status: number; body?: unknown } {
+    const member = MEMBERSHIP.exec(path);
+    if (member !== null) return this.#membership(member);
+    const [, org = "", slug = ""] = TEAM.exec(path) ?? [];
+    const isThere = this.teams.has(`${org}/${slug}`);
+    return isThere ? { status: this.teamStatus ?? 200, body: { slug } } : { status: 404, body: {} };
   }
 
   #membership([, org = "", slug = "", login = ""]: RegExpExecArray): {

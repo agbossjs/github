@@ -161,7 +161,7 @@ describe("a review for a team is answered by its members, as GitHub lists them n
     fake.teams.set(FINANCE, {});
     expect((await ask.say()).result).toBe("refused");
     expect(await ask.isOpen()).toBe(true);
-    expect(teamCalls()).toBe(2);
+    expect(teamCalls()).toBe(3); // the last asks too whether the team is there
   });
 
   test("a plain text is a person: a team's name as one lets no member in", async ({ app }) => {
@@ -200,6 +200,18 @@ describe("a team GitHub says nothing of has no member", () => {
       fake.teamStatus = undefined;
       expect((await ask.say()).result).toBe("recorded");
     });
+
+  test("a team that is gone, or not to be seen, is told to the operator, and its member is not told that they may not answer", async ({
+    app,
+  }) => {
+    const ask = await asked(app, [{ group: FINANCE }]);
+    expect((await ask.say()).result).toBe("unchecked");
+    expect(await ask.isOpen()).toBe(true);
+    expect(await ask.told()).toStrictEqual([`@ann ${UNCHECKED}`]);
+    expect(ask.errors.map(String)).toStrictEqual([
+      "GitHubApiError: a team that a pause names does not exist, or the token cannot see it",
+    ]);
+  });
 
   test("a person named beside the team answers all the same", async ({ app }) => {
     const ask = await asked(app, ["ann", { group: FINANCE }]);
