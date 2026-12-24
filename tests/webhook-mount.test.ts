@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { githubWebhookListener } from "../src/index.js";
 import { PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 import { post, serve } from "./support/http.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
@@ -23,6 +24,7 @@ describe("the listener as @agboss/core/http mounts it", () => {
       secret: SECRET,
       clock: new VirtualClock(),
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
     });
     const { kind, handle, settled } = mounted;
     expect(kind).toBe("node-http");
