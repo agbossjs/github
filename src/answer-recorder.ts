@@ -54,11 +54,7 @@ export class AnswerRecorder {
   #personOf({ assigneeGroups = [] }: FoundPause, login: string): Promise<Membership> {
     const { clock, reader, onError } = this.options;
     return withDeadline(clock, LOOKUP_LIMIT, (signal) =>
-      membershipOf(
-        { reader, signal, ...(onError === undefined ? {} : { onError }) },
-        login,
-        assigneeGroups,
-      ),
+      membershipOf({ reader, signal, onError }, login, assigneeGroups),
     );
   }
 }

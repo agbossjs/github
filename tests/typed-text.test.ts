@@ -91,14 +91,24 @@ describe("only what the person typed is an answer", () => {
     expect(answerOf("</pre><pre>x</pre>")).toStrictEqual({ kind: "more-below" });
     expect(answerOf("123456789. > quoted\nwhy")).toBe("why");
     expect(answerOf("1234567890. > not quoted")).toBe("1234567890. > not quoted");
+    expect(answerOf("-  > amount: 12\nwhy so much?")).toBe("why so much?");
+    expect(read("<blockquote>amount: 12</blockquote>")).toBeUndefined();
+    expect(read("```\n   \n```")).toBeUndefined();
+    expect(splitComment("hello").quoted).toBe("");
+    expect(splitComment("a\nb\n> q\nc").above).toBe("a\nb");
+    expect(splitComment("<blockquote>a<blockquote>b</blockquote>c</blockquote>x").quoted).toBe(
+      "<blockquote>a<blockquote>b</blockquote>c</blockquote>",
+    );
     expect(fenceOf("```js")).toBe("```");
     expect(fenceOf("~~~")).toBe("~~~");
     expect(fenceOf("```a`")).toBeUndefined();
     expect(closes("````", "```")).toBe(true);
+    expect(closes("  ```  ", "```")).toBe(true);
     expect(closes("``", "```")).toBe(false);
     expect(closes("~~~", "```")).toBe(false);
     expect(splitComment("a\nb").typed).toBe("a\nb");
     expect(answerOf("@agboss-bot-2 ten")).toBe("@agboss-bot-2 ten");
+    expect(answerOf("@my2 ten", "my[bot]2")).toBe("@my2 ten");
   });
 
   it("what is typed stays as it is: marks inside a line, inline code, a stray closing tag", () => {
@@ -145,6 +155,10 @@ describe("the leading mention of the bot", () => {
     expect(readComment({ body: "@agboss-bot ten" }, DEFAULT_ANSWER_RULES)?.answer).toStrictEqual({
       kind: "reply",
       reply: "@agboss-bot ten",
+    });
+    expect(readComment({ body: "ten" }, DEFAULT_ANSWER_RULES)?.answer).toStrictEqual({
+      kind: "reply",
+      reply: "ten",
     });
   });
 });

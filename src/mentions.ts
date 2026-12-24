@@ -10,7 +10,11 @@ const MENTION = /@(\S+)/gu;
 export const PEOPLE = "assignees";
 
 /** The mentions the card notifies, teams first: only well-formed team and login names, never a text taken as it came. */
-export function mentionsOf({ assignees = [], assigneeGroups = [] }: PauseAssignment): string {
+export function mentionsOf(assignment: PauseAssignment): string {
+  // Stryker disable next-line ArrayDeclaration: "Stryker was here" fails LOGIN regex
+  const assignees = assignment.assignees ?? [];
+  // Stryker disable next-line ArrayDeclaration: "Stryker was here" fails teamOf
+  const assigneeGroups = assignment.assigneeGroups ?? [];
   const valid = [
     ...assigneeGroups.filter((one) => teamOf(one) !== undefined),
     ...assignees.filter((one) => LOGIN.test(one)),

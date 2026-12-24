@@ -3,7 +3,7 @@ import { readComment } from "../src/answer.js";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import { OPEN_STATUS, isClosed, renderCard, updatedCard } from "../src/card.js";
 import { pauseIdOfCard } from "../src/marker.js";
-import { teamsNamedIn } from "../src/mentions.js";
+import { mentionsOf, teamsNamedIn } from "../src/mentions.js";
 import { teamOf } from "../src/team.js";
 import {
   closedUpdate,
@@ -56,6 +56,8 @@ describe("the card", () => {
     expect(card).not.toContain("@everyone");
     expect(card).not.toContain("@x y");
     expect(renderCard({ ...ask, assignees: ["x y"] })).not.toContain("cc ");
+    expect(mentionsOf({ assignees: ["x y"] })).toBe("");
+    expect(renderCard({ ...ask, assignees: ["alice"] })).toContain("<!-- agboss-assignees -->");
     const fifty = Array.from({ length: 50 }, (_, i) => `u${String(i)}`);
     expect(renderCard({ ...ask, assignees: fifty })).not.toContain(" and ");
     expect(renderCard({ ...ask, assignees: [...fifty, "u50"] })).toContain(" and 1 more");

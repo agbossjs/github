@@ -8,6 +8,11 @@ const TEAM = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})
 
 /** The team a group names; `undefined` for a text that names none: nobody is of it, and GitHub is not asked. */
 export function teamOf(group: string): GitHubTeamRef | undefined {
-  const [, org, slug] = TEAM.exec(group) ?? [];
-  return org === undefined || slug === undefined ? undefined : { org, slug };
+  const match = TEAM.exec(group);
+  if (match === null) return undefined;
+  // Stryker disable next-line StringLiteral: TEAM's group 1 always matches when TEAM matches
+  const [, org = ""] = match;
+  // Stryker disable next-line StringLiteral: TEAM's group 2 always matches when TEAM matches
+  const [, , slug = ""] = match;
+  return { org, slug };
 }

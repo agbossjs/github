@@ -385,5 +385,80 @@ describe("the tenants a webhook serves", () => {
         undefined,
       ),
     ).rejects.toBe(boom);
+
+    const seenActors: unknown[] = [];
+    const spyApp = new FakeApp();
+    spyApp.enqueueResume = (_req: unknown, opts?: { actor?: unknown }) => {
+      seenActors.push(opts?.actor);
+      return Promise.resolve({});
+    };
+    const spyRecorder = new AnswerRecorder(spyApp, { reader: failingReader, clock });
+    await spyRecorder.record(
+      { pauseId: "b".repeat(32), tenantId: "acme", isOpen: true, takesValue: false },
+      { kind: "reply", reply: "ok" },
+      "ann",
+      undefined,
+    );
+    expect(Object.isFrozen(seenActors[0])).toBe(false);
+
+    const mixedReader = {
+      isTeamMember: ({ slug }: TeamMemberRequest) =>
+        slug === "finance" ? Promise.resolve(true) : Promise.reject(new Error("down")),
+    };
+    const mixed = await membershipOf({ reader: mixedReader, signal: controller.signal }, "ann", [
+      FINANCE,
+      "acme/risk",
+    ]);
+    expect(mixed.isUnchecked).toBe(false);
+  });
+
+  test("isPersonRefused handles unknown errors and FailedAnswers tracks missing-tenant repos up to its limit", async () => {
+    const { ValidationError } = await import("@agboss/core");
+    const { Explanations } = await import("../src/explanations.js");
+    const { FailedAnswers, isPersonRefused } = await import("../src/failed-answers.js");
+    const { PersonTeller } = await import("../src/person-teller.js");
+    expect(isPersonRefused(new Error("boom"))).toBe(false);
+
+    const reported: unknown[] = [];
+    const teller = new PersonTeller(
+      { createComment: () => Promise.resolve({ id: 1 }) },
+      () => undefined,
+    );
+    const failed = new FailedAnswers(new VirtualClock(), new Explanations(teller), (error) =>
+      reported.push(error),
+    );
+    const comment = {
+      id: 1,
+      body: "/approve",
+      login: "ann",
+      authorType: "User",
+      association: "MEMBER",
+      createdAt: "2026-01-05T09:00:00Z",
+      updatedAt: "2026-01-05T09:00:00Z",
+      isViaApp: false,
+    };
+    const report = (repo: string) => {
+      const issue = { owner: "acme", repo, number: 1 };
+      failed.endOf(
+        new ValidationError.TenantRequired({ message: "no tenant", operation: "findPauses" }),
+        {
+          person: { issue, login: "ann" },
+          comment,
+          isTold: false,
+        },
+      );
+    };
+    report("r0");
+    report("r1");
+    report("r0");
+    expect(reported).toHaveLength(2);
+    for (let i = 2; i < 10_000; i += 1) report(`r${String(i)}`);
+    expect(reported).toHaveLength(10_000);
+    report("r0");
+    expect(reported).toHaveLength(10_000);
+    report("r10000");
+    expect(reported).toHaveLength(10_001);
+    report("r0");
+    expect(reported).toHaveLength(10_002);
   });
 });

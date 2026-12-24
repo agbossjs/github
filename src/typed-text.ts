@@ -22,8 +22,8 @@ const TAG = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)|<(\/?)(blockquote|pre)\b[^<>]*>
  */
 export function splitComment(body: string): SplitComment {
   const splitter = new Splitter();
-  for (const { text, cited } of htmlParts(body)) {
-    if (cited !== undefined) splitter.cite(text, cited === "code");
+  for (const { text, isCode } of htmlParts(body)) {
+    if (isCode !== undefined) splitter.cite(text, isCode);
     // a line of its own each: what is cited never makes one value of the text on both sides
     else for (const line of text.split(/\r?\n/u)) splitter.line(line);
   }
@@ -68,8 +68,8 @@ class Splitter {
 
 /** The run that opens a code block on this line. */
 export function fenceOf(line: string): string | undefined {
-  const [, backticks, tildes] = FENCE.exec(line) ?? [];
-  return backticks ?? tildes;
+  const match = FENCE.exec(line);
+  return match === null ? undefined : (match[1] ?? match[2]);
 }
 
 /** A block ends with a run of its own mark, as long as the one that opened it or longer, alone on its line. */
@@ -78,10 +78,10 @@ export function closes(line: string, fence: string): boolean {
   return run.length >= fence.length && run === fence.charAt(0).repeat(run.length);
 }
 
-/** A piece of a comment; `cited`: an HTML quote or code block, with its tags. */
+/** A piece of a comment; `isCode`: an HTML code block (true) or quote (false), with its tags. */
 interface HtmlPart {
   readonly text: string;
-  readonly cited?: "quote" | "code";
+  readonly isCode?: boolean;
 }
 
 /** Cuts the HTML quotes and code blocks out, nested ones with the outer; one that is never closed runs to the end. */
@@ -89,7 +89,8 @@ function htmlParts(body: string): readonly HtmlPart[] {
   const parts: HtmlPart[] = [];
   let depth = 0;
   let from = 0;
-  let cited: "quote" | "code" = "quote";
+  // Stryker disable next-line BooleanLiteral: overwritten whenever depth rises above 0
+  let isCode = false;
   const tags = [...body.matchAll(TAG)].filter(([, inlineCode]) => inlineCode === undefined);
   for (const tag of tags) {
     const isClosing = tag[2] === "/";
@@ -97,15 +98,17 @@ function htmlParts(body: string): readonly HtmlPart[] {
     if (depth === 0) {
       parts.push({ text: body.slice(from, tag.index) });
       from = tag.index;
-      cited = tag[3]?.toLowerCase() === "pre" ? "code" : "quote";
+      // Stryker disable next-line OptionalChaining: TAG always captures group 3 when inlineCode is undefined
+      const tagName = tag[3]?.toLowerCase();
+      isCode = tagName === "pre";
     }
     depth += isClosing ? -1 : 1;
     if (depth > 0) continue;
     const end = tag.index + tag[0].length;
-    parts.push({ text: body.slice(from, end), cited });
+    parts.push({ text: body.slice(from, end), isCode });
     from = end;
   }
-  return [...parts, { text: body.slice(from), ...(depth === 0 ? {} : { cited }) }];
+  return [...parts, { text: body.slice(from), ...(depth === 0 ? {} : { isCode }) }];
 }
 
 /** A login as a mention spells it: an App writes as `name[bot]` and is mentioned as `@name`. */
@@ -117,6 +120,8 @@ const LEADING_MENTION = /^\s*@([a-z0-9][a-z0-9-]*)(?:\[bot\])?(?![\w/-])[,:]?\s*
 /** `text` without the mention of the bot it opens with. */
 export function withoutMention(text: string, botLogin: string | undefined): string {
   const [mention, login] = LEADING_MENTION.exec(text) ?? [];
-  if (mention === undefined || login?.toLowerCase() !== mentionedAs(botLogin)) return text;
-  return text.slice(mention.length);
+  if (mention === undefined) return text;
+  // Stryker disable next-line OptionalChaining: LEADING_MENTION always captures login when mention is defined
+  const given = login?.toLowerCase();
+  return given === mentionedAs(botLogin) ? text.slice(mention.length) : text;
 }

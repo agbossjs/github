@@ -121,7 +121,12 @@ export class CommentAnswerer {
   ): Promise<FoundPause | typeof UNCLEAR | typeof SEVERAL | undefined> {
     if (pauseId !== undefined) return pauseById(this.app, this.options, { ...at, pauseId });
     const found = await pauseAbove(this.app, this.options, at, isMeant);
-    if (found === undefined || found === UNCLEAR || found === SEVERAL) return found;
+    switch (found) {
+      case undefined:
+      case UNCLEAR:
+      case SEVERAL:
+        return found;
+    }
     // a quote of the closed one's card says that it is meant, and talk below it is for nobody
     if (found.isBelowOpen === true && isMeant && quoted.length === 0) return UNCLEAR;
     // a quote shows text from outside too: it can only say that the nearest card is not the one meant
