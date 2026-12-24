@@ -24,6 +24,7 @@ beforeEach(async () => {
     writer: new FakeWriter(),
     reader: client,
     channel: "refund-approval-channel",
+    allTenants: true,
     secret: SECRET,
     clock: new VirtualClock(),
   });

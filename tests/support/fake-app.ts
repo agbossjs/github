@@ -96,7 +96,7 @@ export class FakeApp implements GitHubWebhookApp, FakePauses {
     if (this.isSloppy) return true;
     return (
       (query.pauseId === undefined || one.pauseId === query.pauseId) &&
-      (query.channel === undefined || one.channel === query.channel)
+      one.channel === query.channel
     );
   }
 }

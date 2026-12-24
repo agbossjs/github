@@ -54,27 +54,23 @@ class Reader extends GitHubReadPort {
   }
 }
 
-const settings = {
+@Channel({
   name: CHANNEL,
   description: "Asks for a review on an issue",
   target: ReviewTask,
   ttl: days(1),
   deps: [GitHubWritePort, GitHubReadPort],
-};
-
-@Channel(settings)
+  pollInterval: seconds(30),
+})
 class ReviewGitHub extends GitHubChannel<ReviewTask> {
   protected override issueOf(): GitHubIssueRef {
     return THREAD;
   }
 }
 
-/** The same channel with no webhook: it reads the thread. */
-@Channel({ ...settings, pollInterval: seconds(30) })
-class PolledGitHub extends ReviewGitHub {}
-
-const test = testWith(groupApplication(ReviewGitHub, [Writer, Reader]));
-const pollTest = testWith(groupApplication(PolledGitHub, [Writer, Reader]));
+const test = testWith(groupApplication(ReviewGitHub, [Writer, Reader]), {
+  allowNetwork: ["127.0.0.1"],
+});
 
 beforeEach(async () => {
   fake = await new FakeGitHub().start();
@@ -224,25 +220,25 @@ describe("a team by poll", () => {
     return ask;
   };
 
-  pollTest("a member's comment is taken", async ({ app, clock }) => {
+  test("a member's comment is taken", async ({ app, clock }) => {
     fake.teams.set(FINANCE, { ann: "active" });
     const ask = await poll([{ group: FINANCE }], app, () => clock.advance(seconds(31)));
     await expect.poll(() => ask.isOpen()).toBe(false);
   });
 
-  pollTest(
-    "another person's is not, whatever team somebody writes into the card",
-    async ({ app, clock }) => {
-      fake.teams.set("evil/team", { ann: "active" });
-      const ask = await poll([{ group: FINANCE }], app, async () => {
-        const [card] = comments();
-        if (card !== undefined) card.body = card.body.replace(FINANCE, "evil/team");
-        await clock.advance(seconds(31));
-      });
-      await expect.poll(teamCalls).toBe(1);
-      expect(await ask.isOpen()).toBe(true);
-    },
-  );
+  test("another person's is not, whatever team somebody writes into the card", async ({
+    app,
+    clock,
+  }) => {
+    fake.teams.set("evil/team", { ann: "active" });
+    const ask = await poll([{ group: FINANCE }], app, async () => {
+      const [card] = comments();
+      if (card !== undefined) card.body = card.body.replace(FINANCE, "evil/team");
+      await clock.advance(seconds(31));
+    });
+    await expect.poll(teamCalls).toBe(1);
+    expect(await ask.isOpen()).toBe(true);
+  });
 });
 
 describe("the tenants a webhook serves", () => {
