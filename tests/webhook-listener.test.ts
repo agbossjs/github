@@ -6,6 +6,7 @@ import { PAUSE } from "./support/asks.js";
 import { FakeApp } from "./support/fake-app.js";
 import { post, serve } from "./support/http.js";
 import { commentPayload, SECRET, signed } from "./support/webhook.js";
+import { FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 
 let app: FakeApp;
@@ -19,6 +20,7 @@ beforeEach(async () => {
   app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
   listener = githubWebhookListener(app, {
     writer: new FakeWriter(),
+    reader: new FakeThread(app),
     channel: "github",
     secret: testSecret(SECRET),
     clock: new VirtualClock(),
@@ -81,6 +83,7 @@ describe("githubWebhookListener over HTTP", () => {
   it("serves any path when it is given none", async () => {
     const open = githubWebhookListener(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       channel: "github",
       secret: SECRET,
       clock: new VirtualClock(),
@@ -96,6 +99,7 @@ describe("githubWebhookListener over HTTP", () => {
   it("takes two secrets during a rotation", async () => {
     const rotating = githubWebhookListener(app, {
       writer: new FakeWriter(),
+      reader: new FakeThread(app),
       channel: "github",
       secret: ["old", testSecret(SECRET)],
       clock: new VirtualClock(),
@@ -141,6 +145,7 @@ describe("githubWebhookListener over HTTP", () => {
     try {
       const throwing = githubWebhookListener(app, {
         writer: new FakeWriter(),
+        reader: new FakeThread(app),
         channel: "github",
         secret: SECRET,
         clock: new VirtualClock(),

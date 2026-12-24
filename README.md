@@ -109,13 +109,14 @@ A pause is answered through one of two modes, and both read a comment with the s
 ```ts
 import { createServer } from "node:http";
 import { createApp } from "@agboss/core";
-import { GitHubWritePort, githubWebhookListener } from "@agboss/github";
+import { GitHubReadPort, GitHubWritePort, githubWebhookListener } from "@agboss/github";
 import { RefundApplication } from "./refund-application.js"; // your @Application
 
 const app = await createApp(RefundApplication);
 const listener = githubWebhookListener(app, {
   secret: process.env.GITHUB_WEBHOOK_SECRET ?? "", // a string or a secret, or a list of two while it is rotated; empty is refused
   writer: app.resolve(GitHubWritePort), // comments on the thread when an answer is not taken
+  reader: app.resolve(GitHubReadPort), // reads the thread, to find the card a comment with no id is for
   channel: "refund-github-channel", // the @Channel name, required: only pauses asked through it are answered
   base: "/hooks/github", // the one path it serves; default: any
 });
@@ -126,7 +127,7 @@ createServer(listener.handle).listen(8080);
 | Answer to GitHub | Meaning                                                                                                                                                                                                                                 |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `200`            | `recorded` (the answer is durable), `pong` (a `ping` event), `replayed` (a repeated delivery id), or an answer that is not taken, whose person is told: `closed`, `refused`, `uninterpretable`, `not-taken`, `on-hold`, `limit-reached` |
-| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no open pause for it                                     |
+| `202`            | the delivery is fine and answers nothing: another event or action, a comment that is no answer, a commenter the rules do not hear, a `sender` who is not the comment's author, no pause for it, or no telling which (`unclear`)         |
 | `400`            | no `X-GitHub-Delivery` id (or one over 128 characters), a body that is not JSON, or not shaped as an `issue_comment`                                                                                                                    |
 | `401`            | the signature is missing or wrong                                                                                                                                                                                                       |
 | `404`            | another path than `base`                                                                                                                                                                                                                |
@@ -154,7 +155,9 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Heard:** the author is a `User` (never a bot or an organisation) and its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, as `DEFAULT_ANSWERERS` lists.
 - **Never edited:** a comment whose `updated_at` differs from its `created_at` is ignored, because a changed command is not the command that was seen.
 - **Length:** a comment over 8,000 characters answers nothing (`MAX_COMMENT_LENGTH`).
-- **Which pause:** the newest open card above the comment on the thread (none when two pauses claim it), or the pause a command names: `/approve <pauseId> reason`, with the id printed on the card.
+- **Which pause:** the one a command names (`/approve <pauseId> reason`, with the id printed on the card), or the one whose card is the nearest above the comment, open or closed. When that request is closed, the person is told so and nothing is answered: a comment never falls through to an older request. The card must be the one the pause itself recorded, so a comment that only looks like a card chooses nothing. When it cannot be told which request is meant (a card was deleted, two pauses claim it, more than 1,000 comments to read), nothing is recorded and a command is asked to name its request.
+- **One comment, one request:** the pause a comment was given to is remembered for seven days in the application's `RateLimitRepository`, so the same comment delivered again never answers a second pause. With the default in-memory repository this holds for one process; use a shared one for several instances and for restarts.
+- **Not through an app:** a comment that a GitHub App wrote with a person's token (`performed_via_github_app`) is not that person's answer. A plain personal token leaves no such mark: give the channel a GitHub App of its own, for an agent's tool that comments with the channel's token could write `/approve` itself.
 - **Decision:** `rules.decide` maps a command to the target's output; the default is `{ approved, reason? }`, which fits a `@ToolApproval`. Override `answerRules()` on the channel, and pass `rules` to the listener, to map `/approve` onto another target or to narrow who is heard.
 
 ## How does the card stay true?
@@ -165,6 +168,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 - **Closed stays closed:** a late reminder never reopens a closed card.
 - **No card, no edit:** a pause with no `externalRef` has none; its notice does nothing, and says so to the `Logger` when a `Logger` and a `Clock` are given.
 - **A replaced pause:** a pause that replaces another marks the older card "Replaced by a newer request on this thread."
+- **What it shows is as public as the thread:** the card shows the pause's input as the core masked it, so on a public repository everybody can read whatever is not masked.
 - **Inert input:** the pause's input is shown in a code fence longer than any backtick run in it, an HTML comment opener in it is broken, input over 20,000 characters is cut and the card says how much is left out, and only well-formed logins and team slugs are mentioned, 50 at most. Assign people, not a team: a mention tells a team, and only an assignee may answer.
 - **A missing input:** the ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, and says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields), with no `/approve` or `/reject`. The core reads such a comment without a model.
 

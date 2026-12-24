@@ -47,6 +47,7 @@ channelTransportContract({
     const channel = new ContractChannel(client, client);
     const webhook = new GitHubWebhook(app, {
       writer: client,
+      reader: client,
       secrets: [SECRET],
       clock,
       channel: "refund-approval-channel",

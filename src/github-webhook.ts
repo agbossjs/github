@@ -1,6 +1,7 @@
-import { Clock, type W3CTraceContext } from "@agboss/core";
+import { Clock, RateLimitRepository, type W3CTraceContext } from "@agboss/core";
 import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
 import { CommentAnswerer } from "./comment-answerer.js";
+import { CommentBinding } from "./comment-binding.js";
 import { answerRulesOf, type GitHubAnswerRules } from "./answer-rules.js";
 import { DeliveryLedger, DeliveryVerdict } from "./delivery-ledger.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
@@ -47,6 +48,10 @@ const LEDGER_SIZE = 10_000;
 const reply = (status: number, result: string): WebhookResult => ({ status, result });
 const REPLAYED = reply(200, "replayed");
 
+/** What a redelivery may still change: the store was down, or the request was not found (its card may not be stored yet). */
+const isUnsettled = ({ status, result }: WebhookResult): boolean =>
+  status >= 500 || result === "no-pause";
+
 /** What a second copy of a delivery is told once the first has ended: a repeat, unless there is nothing to repeat. */
 const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ? first : REPLAYED);
 
@@ -72,14 +77,13 @@ export class GitHubWebhook {
     if (settings.secrets.length === 0 || settings.secrets.some((one) => one === ""))
       throw new TypeError("the GitHub webhook needs a non-empty secret");
     assertTakesChannelAnswers(app);
-    const clock = settings.clock ?? app.resolve?.(Clock);
-    if (clock === undefined)
-      throw new TypeError("the GitHub webhook needs the application's Clock");
+    const clock = settings.clock ?? app.resolve(Clock);
     this.#clock = clock;
     this.#ledger = new DeliveryLedger(clock, LEDGER_AGE_MS, LEDGER_SIZE);
     this.#teller = new PersonTeller(settings.writer, (error) => settings.onError?.(error));
     const rules = answerRulesOf(settings.rules);
-    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller);
+    const binding = new CommentBinding(app.resolve(RateLimitRepository));
+    this.#answerer = new CommentAnswerer(app, settings, rules, this.#teller, binding);
   }
 
   /** Handles one delivery and tells the inbound metric of it once (#1612), whatever came of it. */
@@ -115,7 +119,7 @@ export class GitHubWebhook {
     return work;
   }
 
-  /** Handles a delivery claimed in the ledger; given back when it failed, so a redelivery runs again. */
+  /** Handles a delivery claimed in the ledger; given back when it failed or found no request, so a redelivery runs again. */
   async #once(
     delivery: string,
     { headers }: WebhookRequest,
@@ -131,7 +135,7 @@ export class GitHubWebhook {
     } catch (error) {
       this.settings.onError?.(error);
     } finally {
-      if (outcome.status >= 500) this.#ledger.release(delivery);
+      if (isUnsettled(outcome)) this.#ledger.release(delivery);
       else this.#ledger.keep(delivery);
     }
     return outcome;
