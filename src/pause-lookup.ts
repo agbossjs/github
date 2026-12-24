@@ -39,10 +39,18 @@ export interface LookupOptions {
   readonly resolveTenantId?: (issue: GitHubIssueRef) => string | undefined;
   /**
    * The webhook serves every tenant of an application with a `tenantContext`: the pause found says whose it is. Required there
-   * for a repository `resolveTenantId` names no tenant of; without it the core refuses the lookup and no answer is taken.
+   * for a repository `resolveTenantId` names no tenant of: without it the answers there are not taken, and with neither option the
+   * webhook does not start.
    */
   readonly allTenants?: true;
 }
+
+/** Whether the webhook says whose pauses it looks up: where the application has a `tenantContext` it does not start without. */
+export const isTenantNamed = ({
+  resolveTenantId,
+  allTenants,
+}: Pick<LookupOptions, "resolveTenantId" | "allTenants">): boolean =>
+  resolveTenantId !== undefined || allTenants === true;
 
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;

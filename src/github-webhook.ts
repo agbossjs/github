@@ -10,6 +10,7 @@ import { Explanations } from "./explanations.js";
 import { FailedAnswers } from "./failed-answers.js";
 import { reportInbound, traceContextOf } from "./inbound-report.js";
 import { headerOf, type Headers } from "./request-headers.js";
+import { isTenantNamed } from "./pause-lookup.js";
 import { PersonTeller } from "./person-teller.js";
 import { isValidSignature } from "./signature.js";
 import { StandingComment } from "./standing-comment.js";
@@ -70,7 +71,7 @@ const repeatOf = (first: WebhookResult): WebhookResult => (first.status >= 500 ?
  * refused) out. Order matters and is fixed: the signature over the raw bytes first — nothing of an unsigned request is
  * read, remembered or answered but a 401 —, then the delivery id (a repeated one is never handled twice), then the event. An answer is
  * recorded with `app.enqueueResume` and a worker goes on with it: a 200 says that it is durable, can never be taken, or could not be confirmed in time.
- * Built on an instance whose recorded answers nobody continues, it throws.
+ * Built on an instance whose recorded answers nobody continues, or with no tenant named where the application has many, it throws.
  */
 export class GitHubWebhook {
   readonly #ledger: DeliveryLedger;
@@ -86,7 +87,7 @@ export class GitHubWebhook {
   ) {
     if (settings.secrets.length === 0 || settings.secrets.some((one) => one === ""))
       throw new TypeError("the GitHub webhook needs a non-empty secret");
-    assertTakesChannelAnswers(app);
+    assertTakesChannelAnswers(app, { isTenantNamed: isTenantNamed(settings) });
     const clock = settings.clock ?? app.resolve(Clock);
     this.#clock = clock;
     this.#ledger = new DeliveryLedger(clock, LEDGER_AGE_MS, LEDGER_SIZE);

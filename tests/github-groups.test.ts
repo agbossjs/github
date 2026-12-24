@@ -260,12 +260,12 @@ describe("a team by poll", () => {
 });
 
 describe("the tenants a webhook serves", () => {
-  test("with neither a tenant nor allTenants the lookup is refused, nothing is recorded", async ({
+  test("with neither a tenant nor allTenants the webhook does not start: whoever deploys it finds out", async ({
     app,
   }) => {
-    const ask = await asked(app, undefined, {});
-    expect((await ask.say()).status).toBe(500);
-    expect(await ask.isOpen()).toBe(true);
+    await app.ready();
+    const settings = { secrets: [SECRET], writer: client, reader: client, channel: CHANNEL };
+    expect(() => new GitHubWebhook(app, settings)).toThrow(/^\[channel\.tenant-not-named\]/u);
   });
 
   test("resolveTenantId goes before allTenants: its own pauses are answered", async ({ app }) => {

@@ -106,7 +106,7 @@ A pause is answered through one of two modes, and both read a comment with the s
 
 Assign `{ group: "acme/finance" }`, the organisation and the team's slug. The card mentions the team, and at the time of each answer GitHub is asked whether the person is an active member (`GET /orgs/{org}/teams/{slug}/memberships/{login}`). Nothing is remembered between answers, so one who has left the team does not answer. A plain text is always a person: `"acme/finance"` without `{ group }` lets nobody answer.
 
-- **Permission:** the GitHub App needs the organisation permission "Members: read", a classic token `read:org`. For a team that was renamed or deleted, or that the token cannot see, GitHub says that nobody is a member.
+- **Permission:** the GitHub App needs the organisation permission "Members: read", a classic token `read:org`. For a team that was renamed or deleted, or that the token cannot see, GitHub answers as if nobody were a member: every member is told that they may not answer, and `onError` is not told, so try one answer after you change a team or the permission. People the pause names themselves can still answer.
 - **Who is heard first:** the rules hear only an `OWNER`, `MEMBER` or `COLLABORATOR` of the repository. GitHub may show a team member whose membership of the organisation is private as `CONTRIBUTOR` or `NONE`; add that to `answerers` in the rules, or such a member is not heard. Do that only when every pause of the channel names who may answer it: a pause that names nobody is then open to strangers.
 - **Fails closed:** a lookup that fails, is not permitted or takes over three seconds makes no member. By webhook the person is told that it could not be checked and asked to comment again, and `onError` is told. By polling the comment is offered again at a later poll.
 - **By polling:** a poll is not told whom the pause is for, so the teams are read from the card. That only says which teams to ask GitHub about: the core compares the confirmed ones with the pause's own, so an edited card can lose an answer and never lets anybody in.
@@ -130,7 +130,7 @@ const listener = githubWebhookListener(app, {
   channel: "refund-github-channel", // the @Channel name, required: only pauses asked through it are answered
   botLogin: "my-app[bot]", // the login the channel comments as; with it, a comment that mentions the bot is answered
   base: "/hooks/github", // the one path it serves; default: any
-  // allTenants: true, // with a tenantContext: this, or resolveTenantId; with neither no answer is recorded
+  // allTenants: true, // with a tenantContext: this, or resolveTenantId; with neither the listener does not start
 });
 createServer(listener.handle).listen(8080);
 // on shutdown: await listener.settled() before closing the application
@@ -160,7 +160,7 @@ A delivery id is claimed on arrival and remembered for 24 hours, up to 10,000 id
 
 - **Order:** commands come first, oldest first; a free-text reply is offered only as the newest one, so a long conversation costs one reading by the `@ChannelInterpreter` per poll.
 - **Refused commenters:** the next poll offers the next candidate, so a comment the core refuses can delay an answer and never hide it.
-- **A team GitHub could not be asked about:** the comment is offered as a person of no team, and offered again at a later poll when it was refused for that. A poll tells nobody why a comment is not taken: use the webhook when people need to know.
+- **A team GitHub could not be asked about:** the comment is offered as a person of no team, and offered again at a later poll when it was refused for that. A poll tells nobody that a comment was not taken, or why, whatever the reason: use the webhook when people need to know.
 - **One answer:** the core's claim lets one poller in, and the pause is answered once.
 
 ## Which comments answer a pause?
@@ -192,7 +192,7 @@ A comment answers when a person the rules hear wrote it and it was never edited.
 `@agboss/github` 0.1.3 is deliberately small, and its limits are stated in the code. The ones an operator meets are below; each is a constant in the source, linked from the text.
 
 - **Comments per thread:** a listing reads fewer than 1,000 comments (`MAX_PAGES` of 10 times `PAGE_SIZE` of 100 in [`comment-pages.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/comment-pages.ts)); a thread with more fails closed with `GitHubApiError`.
-- **Replays across instances:** delivery ids are remembered in memory, per instance; across instances the core's one-answer-per-pause rule is the guard.
+- **Memory of one process:** delivery ids, and who was told what, are remembered per instance and lost at a restart, so a person may read the same reason twice. No answer is recorded twice for it: across instances the core's one-answer-per-pause rule is the guard.
 - **Open pauses per lookup:** a comment with no pause id is matched against at most 20 pages of 100 open pauses, and answers nothing when there are more, unless it names its pause (`MAX_PAGES`, `PAGE_LIMIT` in [`pause-lookup.ts`](https://github.com/agbossjs/github/blob/github-v0.1.3/src/pause-lookup.ts)).
 - **Rate limits:** a wait of up to 10 seconds is sat out on the application's clock, at most twice; a longer one is thrown as `GitHubApiError` with its delay for the caller's backoff. Each call has a 30-second deadline.
 - **Events:** only `issue_comment` is read; Pull Request review events and review comments are not.
