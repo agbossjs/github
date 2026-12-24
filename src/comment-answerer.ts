@@ -2,7 +2,7 @@ import type { W3CTraceContext } from "@agboss/core";
 import { isAddressed } from "./addressed.js";
 import type { AnswerRecorder } from "./answer-recorder.js";
 import { lostTextOf, UNCHECKED, type Verdict } from "./answer-refusal.js";
-import { readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
+import { isMixedCommand, readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { UNCLEAR, type CommentPlace } from "./card-thread.js";
 import type { CommentBinding } from "./comment-binding.js";
@@ -22,6 +22,15 @@ const notClear = (channel: string): Verdict => ({
   result: UNCLEAR,
   text: `Nothing was recorded for the channel "${channel}": I cannot tell which of its requests you mean. Please name it: \`/approve <id>\`, \`/reject <id>\` or \`/answer <id> <your answer>\`, with the id on its card.`,
 });
+
+/** With more lines than its own a command is only words, and most requests take no words: how to write it is said too. */
+const withHint = (answer: GitHubAnswer, told: Verdict): Verdict =>
+  isMixedCommand(answer) && told.result === "uninterpretable"
+    ? {
+        ...told,
+        text: `${String(told.text)}\n\nA command is one line, with nothing below it: \`/approve <your reason>\` or \`/reject <your reason>\`.`,
+      }
+    : told;
 
 export interface AnswererOptions extends LookupOptions {
   /**
@@ -69,14 +78,13 @@ export class CommentAnswerer {
     if (sender.login !== comment.login || sender.type !== comment.authorType)
       return verdict(202, "sender-mismatch");
     if (!isHeard(comment, this.rules))
-      return read.answer.kind === "decision" ? verdict(202, "refused") : verdict(202, "not-heard");
-    const isCommand = read.answer.kind === "decision" || read.pauseId !== undefined;
+      return read.isCommand ? verdict(202, "refused") : verdict(202, "not-heard");
     const commenter = {
       issue,
       login: sender.login,
       at: { issue, commentId: comment.id },
       isMeant: (pauseId: string) =>
-        isCommand || isAddressed(comment.body, pauseId, this.options.botLogin),
+        read.isCommand || isAddressed(comment.body, pauseId, this.options.botLogin),
     };
     return this.#answerAs(commenter, read, traceContext);
   }
@@ -133,7 +141,11 @@ export class CommentAnswerer {
       if (told.text === undefined) this.#lost.clear();
       else if (person.isMeant(found.pauseId))
         // a membership nobody could check says nothing yet of the person: the next answer may be told more
-        this.#explain(person, `${found.pauseId}${told === UNCHECKED ? " unchecked" : ""}`, told);
+        this.#explain(
+          person,
+          `${found.pauseId}${told === UNCHECKED ? " unchecked" : ""}`,
+          withHint(answer, told),
+        );
       return told;
     } catch (error) {
       this.#tellLost(person, found.pauseId, error);

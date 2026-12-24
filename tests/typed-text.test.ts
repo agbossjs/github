@@ -41,6 +41,11 @@ describe("only what the person typed is an answer", () => {
     expect(answerOf(body)).toBe("why so much?");
   });
 
+  it("what is left out never joins the text on both sides into another value", () => {
+    expect(answerOf("ORD-1<pre>x</pre>7")).toBe("ORD-1\n7");
+    expect(answerOf("do NOT pay <blockquote>x</blockquote>ORD-17")).toBe("do NOT pay \nORD-17");
+  });
+
   it("what is typed stays as it is: marks inside a line, inline code, a stray closing tag", () => {
     for (const text of ["12 > 10", "`12`", "```12```", "a</blockquote>b", "if a\n  then b"])
       expect(answerOf(text)).toBe(text);
@@ -95,11 +100,12 @@ describe("a quoted card never names the ask the words below it are for", () => {
   it("it is reported beside a command and a reply, for whoever knows the nearest card", () => {
     expect(read(`${quoteOf(OTHER)}\r\n\r\n/approve fine`)).toStrictEqual({
       answer: { kind: "decision", decision: { approved: true, reason: "fine" } },
-      pauseId: undefined,
+      isCommand: true,
       quoted: [OTHER],
     });
     expect(read(`${quoteOf(OTHER)}\r\n\r\nten`)).toStrictEqual({
       answer: { kind: "reply", reply: "ten" },
+      isCommand: false,
       quoted: [OTHER],
     });
   });
