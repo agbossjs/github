@@ -71,6 +71,7 @@ const SHARDS = {
       "tests/webhook-answers.test.ts",
       "tests/nearest-card.test.ts",
       "tests/channel.test.ts",
+      "tests/github-groups.test.ts",
     ],
   },
 };
