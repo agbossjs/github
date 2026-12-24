@@ -1,5 +1,5 @@
 import { VirtualClock } from "@agboss/core/testing";
-import { FakeTransportApp } from "@agboss/core/testing/contracts";
+import { FakeTransportApp, TRANSPORT_CHANNEL } from "@agboss/core/testing/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { githubWebhookListener, type GitHubWebhookListener } from "../src/index.js";
 import { pauseIdOfCard } from "../src/marker.js";
@@ -23,7 +23,7 @@ beforeEach(async () => {
   listener = githubWebhookListener(app, {
     writer: new FakeWriter(),
     reader: client,
-    channel: "refund-approval-channel",
+    channel: TRANSPORT_CHANNEL,
     allTenants: true,
     secret: SECRET,
     clock: new VirtualClock(),
