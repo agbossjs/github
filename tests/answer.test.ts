@@ -27,6 +27,23 @@ describe("reading a comment", () => {
     });
   });
 
+  it.each(["\n", "\r", "\v", "\f", "\u2028", "\u2029"])(
+    "treats separator %j after a command as more-below",
+    (separator) => {
+      const readResult = read(`/approve${separator}no`);
+      expect(readResult?.answer).toStrictEqual({ kind: "more-below" });
+      expect(readResult?.isCommand).toBe(true);
+    },
+  );
+
+  it("does not treat x/approve as a second command or a leading command", () => {
+    expect(read("/approve ok x/approve")?.answer).toStrictEqual({
+      kind: "decision",
+      decision: { approved: true, reason: "ok x/approve" },
+    });
+    expect(read("x/approve")?.answer).toStrictEqual({ kind: "reply", reply: "x/approve" });
+  });
+
   it("is a command only when the whole text is one: anything after its line may take it back", () => {
     for (const body of [
       "\n\n/approve ok\n/reject no",

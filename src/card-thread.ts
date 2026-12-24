@@ -10,6 +10,7 @@ import { isBelowAnother } from "./other-cards.js";
 export const UNCLEAR = "unclear";
 
 /** Several requests may be meant by words that name none: nothing is answered, and whoever wrote them is asked to name one. */
+// Stryker disable next-line StringLiteral: internal sentinel compared only by ===; any value distinct from UNCLEAR behaves identically
 export const SEVERAL = "several";
 
 /** Where a comment is on GitHub. */

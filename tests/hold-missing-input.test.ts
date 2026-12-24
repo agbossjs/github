@@ -155,10 +155,16 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   it("an uninterpretable reply leaves the pause pending: the core's refusal is acknowledged, not a failure", async () => {
     const { PauseError } = await import("@agboss/core");
     const app = new FakeApp();
-    app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: "acme/ledger#7:comment:1500" });
+    const writer = new FakeWriter();
+    app.pauses.push({
+      pauseId: PAUSE,
+      tenantId: "t1",
+      externalRef: "acme/ledger#7:comment:1500",
+      target: "agboss-hold-missing-input",
+    });
     app.failures.push(new PauseError.UninterpretableReply("no value"));
     const webhook = new GitHubWebhook(app, {
-      writer: new FakeWriter(),
+      writer,
       reader: new FakeThread(app),
       channel: "github",
       secrets: [SECRET],
@@ -167,5 +173,33 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     expect(
       await webhook.handle(signed(commentPayload({ body: "hm, let me think" }))),
     ).toStrictEqual({ status: 200, result: "uninterpretable" });
+    expect(
+      await webhook.handle(signed(commentPayload({ body: "```\n12\n```", commentId: 2001 }))),
+    ).toStrictEqual({ status: 202, result: "only-code" });
+    await webhook.settled();
+    expect(writer.said).toHaveLength(1);
+  });
+
+  it("does not explain an unaddressed code-only reply for a non-missing-input pause", async () => {
+    const app = new FakeApp();
+    const writer = new FakeWriter();
+    app.pauses.push({
+      pauseId: PAUSE,
+      tenantId: "t1",
+      externalRef: "acme/ledger#7:comment:1500",
+      target: "other-target",
+    });
+    const webhook = new GitHubWebhook(app, {
+      writer,
+      reader: new FakeThread(app),
+      channel: "github",
+      secrets: [SECRET],
+      clock: new VirtualClock(),
+    });
+    expect(
+      await webhook.handle(signed(commentPayload({ body: "```\n12\n```", commentId: 2002 }))),
+    ).toStrictEqual({ status: 202, result: "only-code" });
+    await webhook.settled();
+    expect(writer.said).toHaveLength(0);
   });
 });

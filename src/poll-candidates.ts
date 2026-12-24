@@ -20,6 +20,8 @@ export interface PollReading {
   readonly standing: readonly PollCandidate[];
   /** Somebody's answer is not offered, since they then wrote a comment that cannot be taken, and nothing usable after it. */
   readonly isAnswerTakenBack: boolean;
+  /** The body of the pause's card, when found on the thread. */
+  readonly cardBody: string;
 }
 
 /**
@@ -65,7 +67,7 @@ export function readingOf(
     // "amount: 12", then "no wait" with a quote below it: what this person wants is not clear any more
     else unusable.set(comment.login, comment.id);
   }
-  return standingOf(found, refusedBefore, unusable);
+  return { ...standingOf(found, refusedBefore, unusable), cardBody: own.body };
 }
 
 /** The answer a comment is; `undefined`: it cannot be taken. */
@@ -82,7 +84,7 @@ function standingOf(
   found: readonly PollCandidate[],
   refused: ReadonlyMap<string, number>,
   unusable: ReadonlyMap<string, number>,
-): PollReading {
+): Omit<PollReading, "cardBody"> {
   const isAfter = (before: ReadonlyMap<string, number>, { comment }: PollCandidate) =>
     comment.id > (before.get(comment.login) ?? 0);
   const standing = found.filter((one) => isAfter(refused, one) && isAfter(unusable, one));
@@ -106,7 +108,13 @@ export const namedOnly = (reading: PollReading): PollReading => ({
 export const candidatesOf = (...thread: Parameters<typeof readingOf>): readonly PollCandidate[] =>
   readingOf(...thread).candidates;
 
-const NOTHING: PollReading = { candidates: [], standing: [], isAnswerTakenBack: false };
+const NOTHING: PollReading = {
+  candidates: [],
+  standing: [],
+  isAnswerTakenBack: false,
+  // Stryker disable next-line StringLiteral: NOTHING has empty candidates, so pollThread returns before reading cardBody
+  cardBody: "",
+};
 
 /** The pause that comments below this one of the channel are for; below a card that somebody edited, nobody can say. */
 const pauseBelow = (comment: GitHubComment, before: string | undefined): string | undefined =>
@@ -121,6 +129,7 @@ const NONE_REFUSED: ReadonlySet<string> = new Set();
 export const candidateIdOf = (comment: GitHubComment): string => String(comment.id);
 
 /** It says nothing now, and may have taken back what its author said before: it was edited, or is too long to be read. */
+// Stryker disable next-line StringLiteral: internal sentinel compared only by ===; any string distinct from ReadComment behaves identically
 const UNREAD = "unread";
 
 /**

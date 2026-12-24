@@ -146,6 +146,7 @@ async function openPauses(
   options: LookupOptions,
   issue: GitHubIssueRef,
 ): Promise<readonly ChannelPause[] | undefined> {
+  // Stryker disable next-line ArrayDeclaration: any non-ChannelPause entry is dropped by isOfChannel in onlyOpenCard
   const pauses: ChannelPause[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -175,8 +176,8 @@ async function onlyOpenCard(
     return card === undefined ? [] : [card];
   });
   const [only, ...others] = cards;
-  if (others.length === 0) return only;
-  return others.every((one) => one.commentId === only?.commentId) ? UNCLEAR : SEVERAL;
+  if (only === undefined || others.length === 0) return only;
+  return others.every((one) => one.commentId === only.commentId) ? UNCLEAR : SEVERAL;
 }
 
 /**

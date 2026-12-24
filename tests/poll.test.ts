@@ -112,22 +112,27 @@ describe("what a poll does not hear", () => {
     await posted();
     say("alice", "/approve");
     const before = fake.requests.length;
+    const entries: LogEntry[] = [];
+    const logger = { write: (entry: LogEntry) => entries.push(entry) };
+    const client = await clientOver(fake);
+    const logged = new RefundChannel(client, client, logger, new VirtualClock());
     for (const externalRef of ["PROJ-1", "acme/ledger#7:comment:", "other#1:comment:1"])
-      expect(await channel.poll(pollAsk({ externalRef }))).toMatchObject({
+      expect(await logged.poll(pollAsk({ externalRef }))).toMatchObject({
         kind: ChannelOutcomeKind.AwaitReply,
       });
     expect(fake.requests.length).toBe(before);
     expect(
-      await channel.poll(pollAsk({ externalRef: "acme/ledger#7:comment:999999" })),
+      await logged.poll(pollAsk({ externalRef: "acme/ledger#7:comment:999999" })),
     ).toMatchObject({
       kind: ChannelOutcomeKind.AwaitReply,
     });
     const card = fake.comments("acme", "ledger", 7)[0];
     expect(
-      await channel.poll(
+      await logged.poll(
         pollAsk({ pauseId: OTHER, externalRef: `acme/ledger#7:comment:${String(card?.id)}` }),
       ),
     ).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    expect(entries).toStrictEqual([]);
   });
 
   it("a pause with no reference yet", async () => {
@@ -241,6 +246,180 @@ describe("which comment is offered", () => {
         kind: ChannelOutcomeKind.AwaitReply,
       });
     expect(entries).toMatchObject([{ code: "github.answer-unclear" }]);
+    // without a logger, unclear and taken-back notices stay silent instead of throwing
+    expect(await channel.poll(pollAsk({ externalRef }))).toBeDefined();
+  });
+
+  it("handles unclear, taken-back, named-only and unreadable full-thread polls cleanly", async () => {
+    const client = await clientOver(fake);
+    const quiet = new RefundChannel(client, client);
+    const externalRef = await posted();
+    const newer = await posted(OTHER);
+    say("bob", `/approve ${OTHER}`);
+    await quiet.onPauseClosed(closedNotice("d1", newer, OTHER));
+    say("alice", "/approve");
+    await expect(quiet.poll(pollAsk({ externalRef }))).resolves.toMatchObject({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+    // a taken-back answer without a logger does not throw
+    const ref2 = await posted("a".repeat(32));
+    say("carol", "/approve");
+    say("carol", "wait\n\n> quoted");
+    await expect(
+      quiet.poll(pollAsk({ pauseId: "a".repeat(32), externalRef: ref2 })),
+    ).resolves.toMatchObject({
+      kind: ChannelOutcomeKind.AwaitReply,
+    });
+    // a named command needs only the single since= poll
+    const ref3 = await posted("b".repeat(32));
+    say("dave", `/approve ${"b".repeat(32)}`);
+    const before = fake.requests.length;
+    await quiet.poll(pollAsk({ pauseId: "b".repeat(32), externalRef: ref3 }));
+    expect(fake.requests.slice(before).map((one) => one.method)).toStrictEqual(["GET"]);
+  });
+
+  it("passes the poll signal and treats an unreadable full thread as unclear", async () => {
+    const { GitHubApiError } = await import("../src/github-api-error.js");
+    const { pollThread } = await import("../src/github-poll.js");
+    const { DEFAULT_ANSWER_RULES } = await import("../src/answer-rules.js");
+    const controller = new AbortController();
+    const seenSignals: (AbortSignal | undefined)[] = [];
+    const reader = {
+      listComments: (request: { since?: Date; signal?: AbortSignal }) => {
+        seenSignals.push(request.signal);
+        if (request.since === undefined) return Promise.reject(new GitHubApiError("too many", 200));
+        return Promise.resolve({
+          isUnchanged: false,
+          comments: [
+            {
+              id: 1,
+              body: `<!-- agboss-pause:${PAUSE} -->\ncard`,
+              login: "bot",
+              authorType: "User",
+              association: "OWNER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+            {
+              id: 2,
+              body: "/approve",
+              login: "alice",
+              authorType: "User",
+              association: "MEMBER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+          ],
+        });
+      },
+      isTeamMember: () => Promise.resolve(false),
+    };
+    let unclear = 0;
+    const result = await pollThread(
+      reader,
+      {
+        pauseId: PAUSE,
+        externalRef: `acme/ledger#7:comment:1`,
+        askedAt: ASKED_AT,
+        attempt: 1,
+        refusedCandidateIds: [],
+        signal: controller.signal,
+      },
+      DEFAULT_ANSWER_RULES,
+      { onUnclear: () => (unclear += 1) },
+    );
+    expect(result).toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    expect(unclear).toBe(1);
+    expect(seenSignals).toStrictEqual([controller.signal, controller.signal]);
+    await expect(
+      pollThread(
+        reader,
+        {
+          pauseId: PAUSE,
+          externalRef: `acme/ledger#7:comment:1`,
+          askedAt: ASKED_AT,
+          attempt: 1,
+          refusedCandidateIds: [],
+          signal: controller.signal,
+        },
+        DEFAULT_ANSWER_RULES,
+      ),
+    ).resolves.toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
+    const silentReader = {
+      listComments: () =>
+        Promise.resolve({
+          isUnchanged: false,
+          comments: [
+            {
+              id: 1,
+              body: `<!-- agboss-pause:${PAUSE} -->\ncard`,
+              login: "bot",
+              authorType: "User",
+              association: "OWNER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+            {
+              id: 2,
+              body: "/approve",
+              login: "alice",
+              authorType: "User",
+              association: "MEMBER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+            {
+              id: 3,
+              body: "wait\n\n> quote",
+              login: "alice",
+              authorType: "User",
+              association: "MEMBER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+            {
+              id: 4,
+              body: `<!-- agboss-pause:${OTHER} -->\n<!-- agboss-state -->closed<!-- /agboss-state -->`,
+              login: "bot",
+              authorType: "User",
+              association: "OWNER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+            {
+              id: 5,
+              body: "/approve",
+              login: "bob",
+              authorType: "User",
+              association: "MEMBER",
+              createdAt: "2026-01-05T09:00:00Z",
+              updatedAt: "2026-01-05T09:00:00Z",
+              isViaApp: false,
+            },
+          ],
+        }),
+      isTeamMember: () => Promise.resolve(false),
+    };
+    await expect(
+      pollThread(
+        silentReader,
+        {
+          pauseId: PAUSE,
+          externalRef: `acme/ledger#7:comment:1`,
+          askedAt: ASKED_AT,
+          attempt: 1,
+          refusedCandidateIds: [],
+          signal: controller.signal,
+        },
+        DEFAULT_ANSWER_RULES,
+      ),
+    ).resolves.toMatchObject({ kind: ChannelOutcomeKind.AwaitReply });
   });
 
   it("is not moved to another pause by a marker a stranger pasted", async () => {

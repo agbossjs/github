@@ -174,7 +174,49 @@ describe("when the thread and the application do not agree, nothing is approved 
 
   it("the only card was deleted", async () => {
     change(OLDER, { isCardDeleted: true });
+    thread.others.push({ id: 1000, body: "hi", login: "alice" });
+    expect(await said({ body: "nice weather" })).toStrictEqual(["unclear"]);
+  });
+
+  it("the open card was deleted even when a closed card stands between it and the comment", async () => {
+    change(OLDER, { isCardDeleted: true });
+    open(NEWER, 1800, { status: PauseStatus.Resolved });
     expect((await said())[0]).toBe("unclear");
+  });
+
+  it("checks the nearest card above in descending order even when GitHub lists older ones first", async () => {
+    open(NEWER, 1800, { status: PauseStatus.Resolved });
+    thread.others.push({ id: 1900, body: openingOf(UNKNOWN), login: CHANNEL_LOGIN });
+    expect(await said({ body: "nice weather" })).toStrictEqual(["unclear"]);
+  });
+
+  it("does not treat the comment itself as a card above it", async () => {
+    thread.others.push({ id: 2000, body: openingOf(UNKNOWN), login: CHANNEL_LOGIN });
+    expect((await send({ commentId: 2000 })).result).toBe("recorded");
+  });
+
+  it("ignores another user's older edited comment and accepts the channel's own repeated card id", async () => {
+    thread.others.push(
+      {
+        id: 1400,
+        body: renderCard({ pauseId: OLDER, input: 1 }).replace(openingOf(OLDER), ""),
+        login: "mallory",
+        isEdited: true,
+      },
+      { id: 1450, body: openingOf(OLDER), login: CHANNEL_LOGIN },
+    );
+    expect((await send()).result).toBe("recorded");
+  });
+
+  it("treats the open card as itself when checking older cards on the thread", async () => {
+    change(OLDER, { isCardDeleted: true });
+    thread.others.push({
+      id: 1500,
+      body: renderCard({ pauseId: OLDER, input: 1 }).replace(openingOf(OLDER), ""),
+      login: CHANNEL_LOGIN,
+      isEdited: true,
+    });
+    expect((await send()).result).toBe("recorded");
   });
 
   it("the channel's account wrote a card of no request this channel knows: it may be another channel's", async () => {
@@ -215,6 +257,12 @@ describe("when the thread and the application do not agree, nothing is approved 
     const tooMany = (): Error => new GitHubApiError("more comments than a listing reads", 200);
     thread.failures.push(tooMany(), tooMany());
     expect(await said({ body: "nice weather" })).toStrictEqual(["unclear"]);
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+  });
+
+  it("a closed-only thread with too many comments is unclear instead of failing", async () => {
+    change(OLDER, { status: PauseStatus.Resolved });
+    thread.failures.push(new GitHubApiError("more comments than a listing reads", 200));
     expect(await said()).toStrictEqual(["unclear", NAME_IT]);
   });
 
@@ -312,9 +360,23 @@ describe("a comment answers one request, whatever instance it is delivered to", 
     expect(recorded()).toStrictEqual([]);
   });
 
+  it("fails closed when the binding store returns no count for either key", async () => {
+    for (const missingAt of [1, 2]) {
+      let calls = 0;
+      const original = app.limits.addToWindow.bind(app.limits);
+      app.limits.addToWindow = (key, amount, windowMs) => {
+        calls += 1;
+        return calls === missingAt ? Promise.resolve(undefined) : original(key, amount, windowMs);
+      };
+      expect((await send({ commentId: 2000 + missingAt })).result).toBe("unclear");
+    }
+    expect(recorded()).toStrictEqual([]);
+  });
+
   it("is remembered for a week, by the thread in any case, and never with the id that may answer", async () => {
     await send({ owner: "ACME" });
     expect(app.limits.keys[0]).toMatch(/^github:comment:acme\/ledger#7:2000$/u);
+    expect(app.limits.keys[1]).toMatch(/^github:comment:acme\/ledger#7:2000:[0-9a-f]{32}$/u);
     expect(app.limits.keys.join(" ")).not.toContain(PAUSE);
     olderElsewhere();
     open(NEWER, 1800);
@@ -330,7 +392,8 @@ describe("a request whose card's reference is not stored yet", () => {
     app.pauses.length = 0;
     app.pauses.push({ pauseId: OLDER, tenantId: "t1", channel: "refunds" });
     thread.others.push({ id: 1500, body: openingOf(OLDER), login: CHANNEL_LOGIN });
-    const webhook = instance();
+    const errors: unknown[] = [];
+    const webhook = instance({ onError: (error) => errors.push(error) });
     for (const body of ["/approve", `/approve ${OLDER}`]) {
       const delivery = signed(commentPayload({ body }), { id: body });
       const before = { ...app.pauses[0], pauseId: OLDER, tenantId: "t1" };
@@ -339,6 +402,12 @@ describe("a request whose card's reference is not stored yet", () => {
       expect((await webhook.handle(delivery)).result).toBe("recorded");
       app.pauses[0] = before;
     }
+    expect(
+      errors.map((e) => (e instanceof Error ? { name: e.name, message: e.message } : undefined)),
+    ).toStrictEqual([
+      { name: "CardNotStoredError", message: "the request's card is not stored yet" },
+      { name: "CardNotStoredError", message: "the request's card is not stored yet" },
+    ]);
   });
 
   it("a comment that found no request is not remembered as handled", async () => {
@@ -348,6 +417,17 @@ describe("a request whose card's reference is not stored yet", () => {
     expect((await webhook.handle(delivery)).result).toBe("no-pause");
     if (older !== undefined) app.pauses.push(older);
     expect((await webhook.handle(delivery)).result).toBe("recorded");
+  });
+
+  it("a closed pause with no stored card is not treated as pending", async () => {
+    app.pauses.length = 0;
+    app.pauses.push({
+      pauseId: OLDER,
+      tenantId: "t1",
+      channel: "refunds",
+      status: PauseStatus.Resolved,
+    });
+    expect((await send({ body: `/approve ${OLDER}` })).result).toBe("no-pause");
   });
 });
 

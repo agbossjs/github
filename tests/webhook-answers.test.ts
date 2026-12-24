@@ -22,6 +22,7 @@ import { commentPayload, SECRET, signed, type CommentPayload } from "./support/w
 
 const CARD = "acme/ledger#7:comment:1500";
 const NOTE = "<!-- agboss-note -->\n@alice ";
+const NAME_IT = `${NOTE}Nothing was recorded for the channel "refunds": I cannot tell which of its requests you mean. Please name it: \`/approve <id>\`, \`/reject <id>\` or \`/answer <id> <your answer>\`, with the id on its card.`;
 
 const SETTINGS = {
   secrets: [SECRET],
@@ -382,6 +383,7 @@ describe("two channels and two tenants on one thread", () => {
   );
 
   it("answers none when two open pauses claim the newest card", async () => {
+    app.pauses.length = 0;
     for (const digit of ["8", "9"])
       app.pauses.push({
         pauseId: digit.repeat(32),
@@ -389,7 +391,30 @@ describe("two channels and two tenants on one thread", () => {
         externalRef: "acme/ledger#7:comment:1800",
         channel: "refunds",
       });
+    expect((await send({ body: "yes, pay it", commentId: 2001 })).result).toBe("unclear");
+    expect(thread.requests).toStrictEqual([]);
+    expect(await told()).toStrictEqual([]);
     expect((await send()).result).toBe("unclear");
+    expect(app.resumes).toStrictEqual([]);
+  });
+
+  it("asks to name the request when free text sits below two different open cards", async () => {
+    app.pauses.push(
+      {
+        pauseId: "7".repeat(32),
+        tenantId: "t7",
+        externalRef: CARD,
+        channel: "refunds",
+      },
+      {
+        pauseId: "8".repeat(32),
+        tenantId: "t8",
+        externalRef: "acme/ledger#7:comment:1900",
+        channel: "refunds",
+      },
+    );
+    expect((await send({ body: "yes, pay it", commentId: 2002 })).result).toBe("unclear");
+    expect(await told()).toStrictEqual([NAME_IT]);
     expect(app.resumes).toStrictEqual([]);
   });
 

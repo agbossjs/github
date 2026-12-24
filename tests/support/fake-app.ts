@@ -21,6 +21,8 @@ export interface FakePause {
   readonly externalRef?: string;
   /** The `@Channel` it was asked through; default `github`. */
   readonly channel?: string;
+  /** The target name; default `refund-tool-approval`. */
+  readonly target?: string;
   /** Default: still open. */
   readonly status?: PauseStatus;
   readonly askedAt?: Date;
