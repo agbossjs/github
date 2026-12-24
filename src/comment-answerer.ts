@@ -4,27 +4,21 @@ import { CLOSED, refusalOf, type Verdict } from "./answer-refusal.js";
 import { readComment, type GitHubAnswer, type ReadComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
 import { isHeard } from "./eligibility.js";
+import { UNCLEAR, type CommentPlace } from "./card-thread.js";
 import type { CommentBinding } from "./comment-binding.js";
-import {
-  pauseAbove,
-  pauseById,
-  UNCLEAR,
-  type CommentPlace,
-  type FoundPause,
-  type LookupOptions,
-} from "./pause-lookup.js";
+import { pauseAbove, pauseById, type FoundPause, type LookupOptions } from "./pause-lookup.js";
 import type { Addressee, PersonTeller } from "./person-teller.js";
 import type { GitHubWebhookApp } from "./webhook-app.js";
 import type { IssueCommentEvent } from "./webhook-payload.js";
 
 const verdict = (status: number, result: string): Verdict => ({ status, result });
 
-/** The words are for a request, and nobody can say which: never guessed. */
-const NOT_CLEAR: Verdict = {
+/** The words are for a request, and nobody can say which: never guessed. The channel is named: another one of the thread may have taken them. */
+const notClear = (channel: string | undefined): Verdict & { readonly text: string } => ({
   status: 202,
   result: UNCLEAR,
-  text: "I cannot tell which request you mean, so nothing was recorded. Please name it: `/approve <id>` or `/reject <id>`, with the id on its card.",
-};
+  text: `Nothing was recorded${channel === undefined ? "" : ` for the channel "${channel}"`}: I cannot tell which of its requests you mean. Please name it: \`/approve <id>\` or \`/reject <id>\`, with the id on its card.`,
+});
 
 /** GitHub sends a failed delivery again only when somebody asks it to, so the person is asked to. */
 const NOT_RECORDED = "Your answer was not recorded. Please comment again.";
@@ -75,8 +69,9 @@ export class CommentAnswerer {
       ? pauseAbove(this.app, this.lookup, at, isCommand)
       : pauseById(this.app, this.lookup, { ...at, pauseId }));
     if (found === UNCLEAR) {
-      if (isCommand) this.teller.tell(person, String(NOT_CLEAR.text));
-      return NOT_CLEAR;
+      const unclear = notClear(this.lookup.channel);
+      if (isCommand) this.teller.tell(person, unclear.text);
+      return unclear;
     }
     // "thanks!" below a closed request is for nobody
     if (found === undefined || (!found.isOpen && !isCommand)) return verdict(202, "no-pause");
@@ -108,7 +103,8 @@ export class CommentAnswerer {
     traceContext: W3CTraceContext | undefined,
   ): Promise<Verdict> {
     // the same comment, delivered again, never answers a second request
-    if (!(await this.binding.bind(at.issue, at.commentId, pauseId))) return NOT_CLEAR;
+    if (!(await this.binding.bind(at.issue, at.commentId, pauseId)))
+      return notClear(this.lookup.channel);
     const said =
       answer.kind === "decision" ? { decision: answer.decision } : { reply: answer.reply };
     try {
