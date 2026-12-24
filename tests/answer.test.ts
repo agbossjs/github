@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_COMMENT_LENGTH, readComment } from "../src/answer.js";
+import { isTooLong, MAX_COMMENT_LENGTH, readComment } from "../src/answer.js";
 import { DEFAULT_ANSWER_RULES, answerRulesOf } from "../src/answer-rules.js";
 import { isHeard } from "../src/eligibility.js";
 import type { GitHubComment } from "../src/github-comment.js";
@@ -143,6 +143,8 @@ describe("reading a comment", () => {
     expect(read(" \n\t ")).toBeUndefined();
     expect(read("a".repeat(MAX_COMMENT_LENGTH))?.answer.kind).toBe("reply");
     expect(read("a".repeat(MAX_COMMENT_LENGTH + 1))).toBeUndefined();
+    expect(isTooLong({ body: "a".repeat(MAX_COMMENT_LENGTH) })).toBe(false);
+    expect(isTooLong({ body: "a".repeat(MAX_COMMENT_LENGTH + 1) })).toBe(true);
     expect(read(`/approve ${"a".repeat(MAX_COMMENT_LENGTH)}`)).toBeUndefined();
   });
 
@@ -188,6 +190,15 @@ describe("reading a comment", () => {
       answer: { kind: "only-code" },
     });
     expect(read(`/answer ${ID} extra\n\`\`\`\n5\n\`\`\``)?.answer.kind).toBe("more-below");
+    expect(read(`/answer ${ID}   \n\`\`\`\n5\n\`\`\``)).toMatchObject({
+      pauseId: ID,
+      isCommand: true,
+      quoted: [],
+      answer: { kind: "only-code" },
+    });
+    expect(read(`/answer ${ID}x\n\`\`\`\n5\n\`\`\``)?.answer.kind).toBe("more-below");
+    expect(read(`/answer ${ID} hi  `)?.answer).toStrictEqual({ kind: "reply", reply: "hi" });
+    expect(read("   \n> quote\nhi")?.answer).toStrictEqual({ kind: "reply", reply: "hi" });
     expect(readComment({ body: "@agboss\n> quote\nhi" }, DEFAULT_ANSWER_RULES, "agboss")).toEqual({
       answer: { kind: "reply", reply: "hi" },
       quoted: [],

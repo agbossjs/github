@@ -68,7 +68,9 @@ export class FailedAnswers {
   }
   /** `resolveTenantId` names no tenant for the repository, so it has no request of ours: reported once, and nobody is told. */
   #withoutTenant(error: unknown, { issue }: Addressee): Verdict {
-    const repository = `${issue.owner}/${issue.repo}`.toLowerCase();
+    const key = `${issue.owner}/${issue.repo}`;
+    // Stryker disable next-line MethodExpression: #noTenant is private; toUpperCase() equates the same case-insensitive ASCII owner/repo keys
+    const repository = key.toLowerCase();
     if (!this.#noTenant.has(repository)) {
       if (this.#noTenant.size >= REPOSITORIES_LIMIT) this.#noTenant.clear();
       this.#noTenant.add(repository);

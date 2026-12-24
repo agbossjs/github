@@ -56,9 +56,14 @@ interface TypedCommand {
 }
 
 function commandOf(text: string): TypedCommand | undefined {
-  const [, verb, after = ""] = COMMAND.exec(text) ?? [];
-  if (verb === undefined) return undefined;
+  const match = COMMAND.exec(text);
+  if (match === null) return undefined;
+  // Stryker disable next-line StringLiteral: COMMAND's group 1 always matches when COMMAND matches
+  const [, verb = ""] = match;
+  // Stryker disable next-line StringLiteral: COMMAND's group 2 ([^]*) always matches when COMMAND matches
+  const [, , after = ""] = match;
   const words = after.trim().split(/\s+/u);
+  // Stryker disable next-line StringLiteral: split() always returns at least one element
   const [first = ""] = words;
   const isNamed = isPauseId(first);
   const note = (isNamed ? words.slice(1) : words).join(" ");
@@ -103,8 +108,8 @@ export function readComment(
 /** A comment that has nothing but a code block, or a code block for the request it names. */
 function readCodeOnly(text: string, rules: GitHubAnswerRules): ReadComment | undefined {
   const answer = { kind: "only-code" } as const;
-  const [, pauseId] = BARE_ANSWER.exec(text) ?? [];
-  if (pauseId !== undefined) return { answer, pauseId, quoted: [], isCommand: true };
+  const match = BARE_ANSWER.exec(text);
+  if (match !== null) return { answer, pauseId: match[1], quoted: [], isCommand: true };
   return text.trim() === "" && rules.acceptReplies
     ? { answer, quoted: [], isCommand: false }
     : undefined;
@@ -131,9 +136,12 @@ function readTyped(
       isCommand: true,
     };
   }
-  const [, pauseId, words] = ANSWER.exec(text) ?? [];
-  if (pauseId !== undefined && words !== undefined)
+  const match = ANSWER.exec(text);
+  if (match !== null) {
+    // Stryker disable next-line StringLiteral: ANSWER's group 2 (\S[^]*) always matches when ANSWER matches
+    const [, pauseId, words = ""] = match;
     return { answer: reply(words.trim()), pauseId, quoted: [], isCommand: true };
+  }
   if (text.trim() === "" || !rules.acceptReplies) return undefined;
   return { answer: reply(text.trim()), quoted: [], isCommand: false };
 }

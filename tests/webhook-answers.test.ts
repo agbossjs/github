@@ -334,8 +334,10 @@ describe("an answer that is lost for a reason of ours is never lost in silence, 
     expect(await told()).toStrictEqual([LOST]);
     await send({ body: "/approve", issue: 9 });
     expect(await told()).toStrictEqual([LOST, LOST]);
+    await send({ body: `> Request id: ${PAUSE}\n\nwhy?`, issue: 11 });
+    expect(await told()).toStrictEqual([LOST, LOST, LOST]);
     await send({ body: "nice weather", issue: 10 });
-    expect(await told()).toHaveLength(2);
+    expect(await told()).toHaveLength(3);
   });
 });
 
@@ -431,6 +433,16 @@ describe("two channels and two tenants on one thread", () => {
     );
     expect((await send({ body: "yes, pay it", commentId: 2002 })).result).toBe("unclear");
     expect(await told()).toStrictEqual([NAME_IT]);
+    expect(
+      (
+        await send({
+          body: `> Request id: ${PAUSE.toUpperCase()}\n\nwhy?`,
+          commentId: 2003,
+          login: "bob",
+        })
+      ).result,
+    ).toBe("unclear");
+    expect(await told()).toStrictEqual([NAME_IT, NAME_IT.replace("@alice", "@bob")]);
     expect(app.resumes).toStrictEqual([]);
   });
 

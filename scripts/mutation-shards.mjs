@@ -39,6 +39,7 @@ const SHARDS = {
       "tests/quoted-ask.test.ts",
       "tests/webhook.test.ts",
       "tests/webhook-answers.test.ts",
+      "tests/webhook-inbound.test.ts",
       "tests/whole-answer.test.ts",
       "tests/card-limits.test.ts",
       "tests/nearest-card.test.ts",

@@ -129,6 +129,14 @@ describe("the ids a quote shows", () => {
     expect(quotedAsks(`  \t> Request id: \`${NEWER}\`\n  see Request id: ${OLDER}`)).toStrictEqual([
       NEWER,
     ]);
+    expect(quotedAsks(`x > Request id: ${NEWER}\n> Request id: ${OLDER}`)).toStrictEqual([OLDER]);
+    expect(quotedAsks(`>Request id: ${NEWER}\n> see Request id: ${OLDER}`)).toStrictEqual([NEWER]);
+    expect(quotedAsks(`> Request id: ${NEWER} extra\n> Request id: ${OLDER}`)).toStrictEqual([
+      OLDER,
+    ]);
+    expect(
+      quotedAsks(`> \`\`\`\nnot a quote\n> Request id: ${NEWER}\n> see Request id: ${OLDER}`),
+    ).toStrictEqual([NEWER]);
   });
 
   it("are every id it has when no line is the card's own: a doubt is never decided by guessing", () => {
@@ -222,6 +230,40 @@ describe("explanations are few: one for a person and a request", () => {
       await send(`/approve ${NEWER}`, { commentId: 2000 + attempts });
       expect(writer.said).toHaveLength(attempts);
     }
+  });
+
+  it("handles empty verdicts, distinct unconfirmed comments, and retries failed unconfirmed notices", async () => {
+    const { Explanations } = await import("../src/explanations.js");
+    const { PersonTeller } = await import("../src/person-teller.js");
+    const notes: string[] = [];
+    let shouldFail = false;
+    const teller = new PersonTeller(
+      {
+        createComment: (_issue, body) => {
+          notes.push(body);
+          return shouldFail ? Promise.reject(new Error("down")) : Promise.resolve({ id: 1 });
+        },
+      },
+      () => undefined,
+    );
+    const explanations = new Explanations(teller);
+    const person = { issue: { owner: "acme", repo: "ledger", number: 7 }, login: "alice" };
+    explanations.explain(person, NEWER, { status: 200, result: "empty" });
+    explanations.tellUnconfirmed(person, 10, { status: 200, result: "unconfirmed" });
+    await teller.settled();
+    expect(notes).toStrictEqual(["<!-- agboss-note -->\n@alice ", "<!-- agboss-note -->\n@alice "]);
+    shouldFail = true;
+    explanations.tellUnconfirmed(person, 11, { status: 200, result: "unconfirmed", text: "u1" });
+    await teller.settled();
+    shouldFail = false;
+    explanations.tellUnconfirmed(person, 11, { status: 200, result: "unconfirmed", text: "u1" });
+    explanations.tellUnconfirmed(person, 12, { status: 200, result: "unconfirmed", text: "u2" });
+    await teller.settled();
+    expect(notes.slice(2)).toStrictEqual([
+      "<!-- agboss-note -->\n@alice u1",
+      "<!-- agboss-note -->\n@alice u1",
+      "<!-- agboss-note -->\n@alice u2",
+    ]);
   });
 });
 
