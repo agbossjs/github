@@ -21,6 +21,7 @@ export const pollAsk = (
     input: INPUT,
     askedAt: ASKED_AT,
     attempt: 1,
+    refusedCandidateIds: [],
     signal: new AbortController().signal,
     ...over,
   }) as ChannelPollAsk<RefundTask>;

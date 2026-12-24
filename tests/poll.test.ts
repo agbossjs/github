@@ -42,11 +42,12 @@ describe("poll", () => {
 
   it("decides with the commenter as the verified actor: the login and the repository's owner", async () => {
     const externalRef = await posted();
-    say("alice", "/approve looks good");
+    const said = say("alice", "/approve looks good");
     expect(await channel.poll(pollAsk({ externalRef }))).toStrictEqual({
       kind: ChannelOutcomeKind.Decided,
       decision: { approved: true, reason: "looks good" },
       actor: alice,
+      candidateId: String(said.id),
     });
   });
 
@@ -58,11 +59,12 @@ describe("poll", () => {
       decision: { approved: false },
     });
     const other = await posted(OTHER);
-    say("bob", "ok, but only half of it");
+    const said = say("bob", "ok, but only half of it");
     expect(await channel.poll(pollAsk({ externalRef: other, pauseId: OTHER }))).toStrictEqual({
       kind: ChannelOutcomeKind.Replied,
       reply: "ok, but only half of it",
       actor: { id: "bob" },
+      candidateId: String(said.id),
     });
   });
 
@@ -198,6 +200,69 @@ describe("which comment is offered", () => {
       kind: ChannelOutcomeKind.Decided,
       decision: { reason: "after the spoof" },
     });
+  });
+});
+
+describe("candidates the core refused (#1569)", () => {
+  const offeredId = async (
+    externalRef: string,
+    refusedCandidateIds: readonly string[],
+    attempt = 1,
+  ): Promise<string | undefined> =>
+    (
+      (await channel.poll(pollAsk({ externalRef, refusedCandidateIds, attempt }))) as {
+        candidateId?: string;
+      }
+    ).candidateId;
+
+  it("names the comment it offers, as the comment's id", async () => {
+    const externalRef = await posted();
+    const mallory = say("mallory", "/approve");
+    expect(await offeredId(externalRef, [])).toBe(String(mallory.id));
+    expect(String(mallory.id)).toMatch(/^[\x21-\x7e]{1,256}$/u);
+  });
+
+  it("skips a refused comment, whatever the poll's number, and finds the valid reply after it", async () => {
+    const externalRef = await posted();
+    const mallory = say("mallory", "/approve");
+    const alice1 = say("alice", "/reject");
+    const refused = [String(mallory.id)];
+    expect(
+      await Promise.all([1, 2, 3, 4].map((attempt) => offeredId(externalRef, refused, attempt))),
+    ).toStrictEqual(Array.from({ length: 4 }, () => String(alice1.id)));
+  });
+
+  it("an invalid reply, once refused, is followed by the valid one on the next poll", async () => {
+    const externalRef = await posted();
+    const invalid = say("alice", "/approve");
+    expect(await offeredId(externalRef, [])).toBe(String(invalid.id));
+    const valid = say("bob", "/reject");
+    expect(await offeredId(externalRef, [String(invalid.id)])).toBe(String(valid.id));
+  });
+
+  it("a refused newest free-text reply does not hide an older one", async () => {
+    const externalRef = await posted();
+    const older = say("alice", "first words");
+    const newest = say("mallory", "second words");
+    expect(await offeredId(externalRef, [])).toBe(String(newest.id));
+    expect(await offeredId(externalRef, [String(newest.id)])).toBe(String(older.id));
+  });
+
+  it("waits, keeping the externalRef, when every candidate was refused", async () => {
+    const externalRef = await posted();
+    const only = say("mallory", "/approve");
+    expect(
+      await channel.poll(pollAsk({ externalRef, refusedCandidateIds: [String(only.id)] })),
+    ).toStrictEqual({ kind: ChannelOutcomeKind.AwaitReply, externalRef });
+  });
+
+  it("with 65 refusals the core keeps the newest 64: the forgotten one is superseded by its author's later refused ones, so the valid answer is found", async () => {
+    const externalRef = await posted();
+    const spam = Array.from({ length: 65 }, () => String(say("mallory", "/approve").id));
+    const valid = say("alice", "/reject");
+    const kept = spam.slice(-64);
+    expect(await offeredId(externalRef, kept, 1)).toBe(String(valid.id));
+    expect(await offeredId(externalRef, kept, 2)).toBe(String(valid.id));
   });
 });
 

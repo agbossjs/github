@@ -17,17 +17,22 @@ export interface PollCandidate {
  * of the nearest card above it written by the card's own author (another card of ours starts the next pause's
  * thread), unless a command names its pause (`/approve <id>`) and is nobody's when it quotes another card. Whoever else wrote is read only if the rules hear
  * them. Commands come first, oldest first; a free-text reply, if any, only as the newest of them — so a long
- * conversation costs the interpreter one reading per poll, not one per comment.
+ * conversation costs the interpreter one reading per poll, not one per comment. A comment the core refused
+ * (`refused`, the pause's `refusedCandidateIds`, #1569) is not a candidate: it is dropped before the newest reply is
+ * picked, so a refused reply never hides an older one by another author that may be answered; but it still supersedes
+ * what its own author said before it: that person's earlier comments are not offered (a replaced answer is not applied).
  */
 export function candidatesOf(
   comments: readonly GitHubComment[],
   card: { readonly id: number; readonly pauseId: string },
   rules: GitHubAnswerRules,
+  refused: ReadonlySet<string> = NONE_REFUSED,
 ): readonly PollCandidate[] {
   const own = comments.find((comment) => comment.id === card.id);
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
   const found: PollCandidate[] = [];
   let positional: string | undefined = card.pauseId;
+  const supersededBefore = new Map<string, number>();
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
@@ -36,11 +41,26 @@ export function candidatesOf(
       else positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
+    if (refused.has(candidateIdOf(comment))) {
+      // refused, it still is what this person said last: what they said before is superseded
+      supersededBefore.set(comment.login, comment.id);
+      continue;
+    }
     const answer = answerOf(comment, { positional, pauseId: card.pauseId }, rules, own.login);
     if (answer !== undefined) found.push({ comment, answer });
   }
-  return inOfferOrder(found);
+  return inOfferOrder(
+    found.filter((one) => one.comment.id > (supersededBefore.get(one.comment.login) ?? 0)),
+  );
 }
+
+const NONE_REFUSED: ReadonlySet<string> = new Set();
+
+/**
+ * The id the core keeps of a candidate it refused (#1569): the comment's id as text — 1..256 printable ASCII, never
+ * the author or the words.
+ */
+export const candidateIdOf = (comment: GitHubComment): string => String(comment.id);
 
 /** What `comment` says to the pause `pauseId`, when it is heard and meant for it; `botLogin` wrote the card. */
 function answerOf(
@@ -65,8 +85,9 @@ function inOfferOrder(found: readonly PollCandidate[]): readonly PollCandidate[]
 }
 
 /**
- * The one candidate this poll offers: the list in turn, by the poll's number. A comment the core refuses (a person who
- * may not answer) stays in the list, so it must not be the only thing ever offered — the next poll offers the next
+ * The one candidate this poll offers: the list in turn, by the poll's number. A comment the core refused is already out
+ * of the list (`candidatesOf`'s `refused`), but the core remembers only the newest 64 refusals and a refusal can be
+ * lost, so a candidate that stays in the list must not be the only thing ever offered — the next poll offers the next
  * comment, and a refused one can delay the answer, never hide it. Deterministic from stored state, so any instance
  * that claims the poll picks the same.
  */

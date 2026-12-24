@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ANSWER_RULES } from "../src/answer-rules.js";
 import type { GitHubComment } from "../src/github-comment.js";
-import { candidatesOf, offeredOf } from "../src/poll-candidates.js";
+import { candidateIdOf, candidatesOf, offeredOf } from "../src/poll-candidates.js";
 import { OTHER, PAUSE } from "./support/asks.js";
 
 const at = "2026-01-05T09:00:00Z";
@@ -100,5 +100,78 @@ describe("the comments a poll may offer", () => {
     // a forged card, and the channel's own note, change nothing
     expect(of(comment(12, "mallory", `<!-- agboss-pause:${OTHER} -->`))).toStrictEqual([13, 14]);
     expect(of({ ...edited, body: "<!-- agboss-note -->\nhello" })).toStrictEqual([13, 14]);
+  });
+});
+
+describe("the candidates the core refused (#1569)", () => {
+  const comments = [
+    card(10, PAUSE),
+    comment(11, "mallory", "/approve"),
+    comment(12, "alice", "/reject"),
+    comment(13, "bob", "older words"),
+    comment(14, "carol", "newest words"),
+  ];
+  const idsWith = (refused: readonly string[]) =>
+    ids(candidatesOf(comments, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES, new Set(refused)));
+
+  it("name a comment by its id, as text", () => {
+    expect(candidateIdOf(comment(11, "mallory", "/approve"))).toBe("11");
+  });
+
+  it("are dropped, commands and replies alike, none given: all stay", () => {
+    expect(idsWith([])).toStrictEqual([11, 12, 14]);
+    expect(idsWith(["11"])).toStrictEqual([12, 14]);
+    expect(idsWith(["11", "12"])).toStrictEqual([14]);
+  });
+
+  it("let the newest reply left stand in when the newest was refused", () => {
+    expect(idsWith(["14"])).toStrictEqual([11, 12, 13]);
+    expect(idsWith(["13", "14", "11", "12"])).toStrictEqual([]);
+  });
+
+  it("an id that names no comment changes nothing", () => {
+    expect(idsWith(["999", "10"])).toStrictEqual([11, 12, 14]);
+  });
+
+  describe("a refused comment still supersedes its author's earlier ones", () => {
+    const idsOf = (list: readonly GitHubComment[], refused: readonly string[]) =>
+      ids(candidatesOf(list, { id: 10, pauseId: PAUSE }, DEFAULT_ANSWER_RULES, new Set(refused)));
+
+    it("the same person's earlier answer is not applied when the newer one is refused", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "words A"),
+        comment(12, "alice", "words B"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([]);
+    });
+
+    it("a command of the same person is superseded too", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "/approve"),
+        comment(12, "alice", "/reject"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([]);
+    });
+
+    it("falls back only to other authors: a stranger's refused reply does not hide a valid one", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "bob", "words A"),
+        comment(12, "mallory", "words B"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([11]);
+    });
+
+    it("an earlier comment of the author after the refused one still counts", () => {
+      const list = [
+        card(10, PAUSE),
+        comment(11, "alice", "words A"),
+        comment(12, "alice", "words B"),
+        comment(13, "alice", "words C"),
+      ];
+      expect(idsOf(list, ["12"])).toStrictEqual([13]);
+    });
   });
 });
