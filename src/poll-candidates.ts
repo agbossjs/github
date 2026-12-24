@@ -1,6 +1,7 @@
 import type { GitHubAnswer } from "./answer.js";
 import { readComment } from "./answer.js";
 import type { GitHubAnswerRules } from "./answer-rules.js";
+import { isLostCard } from "./card-thread.js";
 import { isHeard } from "./eligibility.js";
 import type { GitHubComment } from "./github-comment.js";
 import { pauseIdOfCard } from "./marker.js";
@@ -26,11 +27,13 @@ export function candidatesOf(
   const own = comments.find((comment) => comment.id === card.id);
   if (own === undefined || pauseIdOfCard(own.body) !== card.pauseId) return [];
   const found: PollCandidate[] = [];
-  let positional = card.pauseId;
+  let positional: string | undefined = card.pauseId;
   const ordered = [...comments].sort((a, b) => a.id - b.id);
   for (const comment of ordered.slice(ordered.findIndex((one) => one.id === card.id) + 1)) {
     if (comment.login === own.login) {
-      positional = pauseIdOfCard(comment.body) ?? positional;
+      // below a card that somebody edited, nobody can say which request a comment is for
+      if (isLostCard(comment)) positional = undefined;
+      else positional = pauseIdOfCard(comment.body) ?? positional;
       continue;
     }
     const answer = answerOf(comment, positional, card.pauseId, rules);
@@ -42,7 +45,7 @@ export function candidatesOf(
 /** What `comment` says to the pause `pauseId`, when it is heard and meant for it. */
 function answerOf(
   comment: GitHubComment,
-  positional: string,
+  positional: string | undefined,
   pauseId: string,
   rules: GitHubAnswerRules,
 ): GitHubAnswer | undefined {

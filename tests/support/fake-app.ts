@@ -24,6 +24,8 @@ export interface FakePause {
   readonly askedAt?: Date;
   /** Its card is not on the thread any more. */
   readonly isCardDeleted?: boolean;
+  /** What somebody edited its card to. */
+  readonly cardBody?: string;
   /** The listing leaves its id out (as for an owner's pause). */
   readonly isIdHidden?: boolean;
 }

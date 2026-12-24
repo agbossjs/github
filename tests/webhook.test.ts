@@ -378,7 +378,7 @@ describe("binding to the delivery and the tenant", () => {
       externalRef: "acme/ledger#7:comment:1900",
       isIdHidden: true,
     });
-    expect((await send(commentPayload({ commentId: 2000 }))).result).toBe("no-pause");
+    expect((await send(commentPayload({ commentId: 2000 }))).result).toBe("unclear");
     expect(app.resumes).toStrictEqual([]);
   });
 
@@ -393,7 +393,7 @@ describe("binding to the delivery and the tenant", () => {
     for (let i = 0; i < 19; i += 1) app.pauses.push(other(i));
     app.pauses.push({ pauseId: PAUSE, tenantId: "t1", externalRef: CARD_REF });
     expect((await send(commentPayload())).status).toBe(200);
-    expect(app.queries).toHaveLength(21); // and the one of the nearest card's pause
+    expect(app.queries).toHaveLength(20);
     app.pauses.unshift(other(40));
     app.queries.length = 0;
     expect((await send(commentPayload())).status).toBe(202);

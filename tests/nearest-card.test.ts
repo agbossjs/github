@@ -5,7 +5,7 @@ import { GitHubApiError, GitHubWebhook, type GitHubWebhookListenerOptions } from
 import { openingOf } from "../src/marker.js";
 import { ASKED_AT, OTHER, PAUSE } from "./support/asks.js";
 import { FakeApp, type FakePause } from "./support/fake-app.js";
-import { FakeThread } from "./support/fake-thread.js";
+import { CHANNEL_LOGIN, FakeThread } from "./support/fake-thread.js";
 import { FakeWriter } from "./support/fake-writer.js";
 import { commentPayload, SECRET, signed, type CommentPayload } from "./support/webhook.js";
 
@@ -13,8 +13,10 @@ import { commentPayload, SECRET, signed, type CommentPayload } from "./support/w
 const OLDER = PAUSE;
 /** Pay 10: the newer one, card 1800. */
 const NEWER = OTHER;
+/** A request nobody knows. */
+const UNKNOWN = "1".repeat(32);
 const NOTE = "<!-- agboss-note -->\n@alice ";
-const NAME_IT = `${NOTE}I cannot tell which request you mean, so nothing was recorded. Please name it: \`/approve <id>\` or \`/reject <id>\`, with the id on its card.`;
+const NAME_IT = `${NOTE}Nothing was recorded for the channel "refunds": I cannot tell which of its requests you mean. Please name it: \`/approve <id>\` or \`/reject <id>\`, with the id on its card.`;
 
 let app: FakeApp;
 let writer: FakeWriter;
@@ -120,21 +122,37 @@ describe("when the thread and the application do not agree, nothing is approved 
     expect((await said())[0]).toBe("unclear");
   });
 
-  it("somebody wrote a comment that looks like the older request's card", async () => {
-    open(NEWER, 1800);
-    thread.others.push({ id: 1900, body: `${openingOf(OLDER)}\n### AGBoss needs an answer` });
+  it("the channel's account wrote a card of no request this channel knows: it may be another channel's", async () => {
+    thread.others.push({ id: 1900, body: openingOf(UNKNOWN), login: CHANNEL_LOGIN });
+    expect(await said()).toStrictEqual(["unclear", NAME_IT]);
+    expect(await said({ body: "nice weather" })).toStrictEqual(["unclear", NAME_IT]); // and says no more
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["names another request", openingOf(OLDER)],
+    ["is no card any more", "LGTM"],
+  ])("the card of a closed request was edited and %s", async (_name, cardBody) => {
+    open(NEWER, 1800, { status: PauseStatus.Resolved, isCardDeleted: true });
+    thread.others.push({ id: 1800, body: cardBody, login: CHANNEL_LOGIN, isEdited: true });
     expect(await said()).toStrictEqual(["unclear", NAME_IT]);
     expect(recorded()).toStrictEqual([]);
   });
 
-  it("a card of no request we know is another channel's: nothing is said", async () => {
-    thread.others.push({ id: 1900, body: openingOf("1".repeat(32)) });
-    expect(await said()).toStrictEqual(["no-pause"]);
-    expect(recorded()).toStrictEqual([]);
+  it("more comments claim to be cards than are looked up", async () => {
+    const forge = (count: number): void => {
+      thread.others.length = 0;
+      for (let i = 0; i < count; i += 1)
+        thread.others.push({ id: 1900 + i, body: openingOf(UNKNOWN) });
+    };
+    forge(21);
+    expect((await send()).result).toBe("unclear");
+    forge(20);
+    expect((await send()).result).toBe("recorded");
   });
 
   it("a card written after the comment changes nothing", async () => {
-    thread.others.push({ id: 2001, body: openingOf("1".repeat(32)) });
+    thread.others.push({ id: 2001, body: openingOf(UNKNOWN), login: CHANNEL_LOGIN });
     expect((await send()).result).toBe("recorded");
   });
 
@@ -154,11 +172,57 @@ describe("when the thread and the application do not agree, nothing is approved 
   });
 });
 
+describe("only a comment the channel recorded as a request's card is one: what others write neither hides nor chooses a request", () => {
+  beforeEach(() => {
+    open(NEWER, 1800);
+  });
+
+  it.each([
+    ["names a request nobody knows", openingOf(UNKNOWN)],
+    ["names another open request", openingOf(OLDER)],
+    ["names the nearest request itself", openingOf(NEWER)],
+    ["quotes a card", `> ${openingOf(OLDER)}\n> ### AGBoss needs an answer\n\nwhat is this?`],
+    ["is the raw text of a card", `${openingOf(OLDER)}\n### AGBoss needs an answer`],
+  ])("a person's comment after the card that %s", async (_name, body) => {
+    thread.others.push({ id: 1900, body }, { id: 1901, body, login: "alice", isEdited: true });
+    expect(await said()).toStrictEqual(["recorded"]);
+    expect(recorded()).toStrictEqual([NEWER]);
+  });
+
+  it("a forged card below a closed request does not hide that it is closed", async () => {
+    change(NEWER, { status: PauseStatus.Resolved });
+    thread.others.push({ id: 1900, body: openingOf(OLDER) });
+    expect((await said())[0]).toBe("closed");
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("the stored id decides, not the text: an open request's edited card is still its card", async () => {
+    change(NEWER, { cardBody: openingOf(OLDER) });
+    expect((await send()).result).toBe("recorded");
+    expect(recorded()).toStrictEqual([NEWER]);
+  });
+
+  it("a closed request's card counts whatever account wrote it: the channel's token may have changed since", async () => {
+    change(NEWER, { status: PauseStatus.Resolved, isCardDeleted: true });
+    thread.others.push({ id: 1800, body: openingOf(NEWER), login: "agboss-app[bot]" });
+    expect((await said())[0]).toBe("closed");
+    expect(recorded()).toStrictEqual([]);
+  });
+
+  it("the channel's notes to people, and what its account's owner writes, are no cards", async () => {
+    thread.others.push(
+      { id: 1900, body: `${NOTE}hello`, login: CHANNEL_LOGIN, isEdited: true },
+      { id: 1901, body: "looks fine to me", login: CHANNEL_LOGIN },
+    );
+    expect((await send()).result).toBe("recorded");
+  });
+});
+
 describe("a comment answers one request, whatever instance it is delivered to", () => {
   it("never a second one, even when the card it was for is gone from the thread and the store", async () => {
     open(NEWER, 1800);
     expect((await send()).result).toBe("recorded");
-    app.pauses.pop();
+    app.pauses.pop(); // its card too
     expect(await said()).toStrictEqual(["unclear", NAME_IT]);
     expect(recorded()).toStrictEqual([NEWER]);
     expect((await send({ commentId: 2001 })).result).toBe("recorded"); // a new comment is a new answer
@@ -204,7 +268,7 @@ describe("a request whose card's reference is not stored yet", () => {
   it("is a failure the person is told of, and the same delivery is taken when it comes again", async () => {
     app.pauses.length = 0;
     app.pauses.push({ pauseId: OLDER, tenantId: "t1", channel: "refunds" });
-    thread.others.push({ id: 1500, body: openingOf(OLDER) });
+    thread.others.push({ id: 1500, body: openingOf(OLDER), login: CHANNEL_LOGIN });
     const webhook = instance();
     for (const body of ["/approve", `/approve ${OLDER}`]) {
       const delivery = signed(commentPayload({ body }), { id: body });
