@@ -16,7 +16,8 @@ const NOT_NOW =
   "Your answer cannot be taken right now and was not recorded. Please comment again in a few minutes.";
 const UNCHECKED =
   "I could not check whether you may answer this request, so nothing was recorded. Please comment again.";
-const otherBuild = () => new ExecutionError.IncompatibleResume({ message: "another build" });
+const otherBuild = () =>
+  new ExecutionError.IncompatibleResume({ message: "another build" } as never);
 
 let app: FakeApp;
 let writer: FakeWriter;
